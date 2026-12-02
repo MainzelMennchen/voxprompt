@@ -163,3 +163,20 @@ def test_auto_ohne_laya_bereinigt_nur(vox, monkeypatch, tmp_path) -> None:
 def test_auto_schwelle_aus_config(vox, monkeypatch, tmp_path) -> None:
     vox._laya, vox._laya_threshold = _FakeLaya(0.7), 0.8
     assert _run_auto(vox, monkeypatch, tmp_path)["mode"] is Mode.CLEANUP
+
+
+def test_immer_auto_ohne_modusauswahl(monkeypatch) -> None:
+    """Keine Modus-Einträge/-Hotkeys mehr; alte Config-Werte werden ignoriert."""
+    monkeypatch.setattr(app_mod, "_load_config", lambda: {
+        "llm": {"llm_backend": "endpoint"},
+        "modes": {"default_mode": "cleanup"},
+        "hotkeys": {"mode_raw": "<cmd>+<shift>+1", "lang_de": "<ctrl>+<alt>+d"},
+    })
+    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
+    monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
+    vox = app_mod.VoxPromptApp()
+    assert vox._mode is Mode.AUTO
+    titles = list(vox.menu.keys())
+    assert "DE" in titles and "EN" in titles
+    assert not {"Auto", "Roh", "Bereinigt", "Prompt"} & set(titles)
+    assert len(vox._listener._hotkeys) == 1  # nur lang_de, mode_raw wird ignoriert

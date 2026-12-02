@@ -4,11 +4,9 @@ Verdrahtet in späteren Schritten die gesamte Pipeline:
 Hotkey (hotkeys) -> Aufnahme (audio) -> Transkription (transcribe)
 -> Modus-Dispatch (modes) -> Ausgabe (output).
 
-Schritt 6 (aktuell): alle drei Modi sind aktiv und umschaltbar — über das
-Menüleisten-Menü (aktueller Modus mit Häkchen) und über getrennte Hotkeys aus der
-Config (Default ⌘⇧1/2/3). Der gewählte Modus wird im App-State gehalten; die
-nächste Aufnahme läuft im aktiven Modus. Modus 3 ("Prompt-optimiert") baut aus
-einem Gedanken-Dump einen Prompt, beantwortet ihn aber nicht (siehe prompt_builder.md).
+Es gibt keine Modus-Auswahl mehr (seit 2026-12-02): jedes Diktat läuft im Auto-Modus,
+Laya entscheidet anhand von Text, Ziel-App und Sprache zwischen Bereinigt und Prompt.
+Im Menü bleibt nur die Sprachwahl DE/EN.
 """
 
 from __future__ import annotations
@@ -52,19 +50,11 @@ LANGUAGE_LABELS: dict[str, str] = {"de": "DE", "en": "EN"}
 # Config-Schlüssel für die Direkt-Hotkeys je Sprache.
 LANGUAGE_HOTKEY_KEYS = ("lang_de", "lang_en")
 
-# Menü-Beschriftung + Reihenfolge der Modi.
-MODE_LABELS: dict[Mode, str] = {
-    Mode.AUTO: "Auto",
+# Anzeige der Laya-Entscheidung in der Benachrichtigung.
+RESULT_LABELS: dict[Mode, str] = {
     Mode.RAW: "Roh",
     Mode.CLEANUP: "Bereinigt",
     Mode.PROMPT: "Prompt",
-}
-# Config-Schlüssel für die Direkt-Hotkeys je Modus.
-MODE_HOTKEY_KEYS: dict[Mode, str] = {
-    Mode.AUTO: "mode_auto",
-    Mode.RAW: "mode_raw",
-    Mode.CLEANUP: "mode_cleanup",
-    Mode.PROMPT: "mode_prompt",
 }
 
 
@@ -225,7 +215,8 @@ class VoxPromptApp(rumps.App):
         self._update_checking = False
         self._last_update_check = time.monotonic()
 
-        self._mode = self._parse_mode(config.get("modes", {}).get("default_mode", "cleanup"))
+        # Immer Auto: Laya wählt pro Diktat Bereinigt oder Prompt (keine Auswahl im Menü).
+        self._mode = Mode.AUTO
 
         # Auto-Modus: Laya (MLX) entscheidet pro Diktat zwischen Bereinigt und Prompt.
         # Geladen wird erst bei Bedarf (bzw. vorab im Hintergrund, wenn Auto aktiv ist).
@@ -269,14 +260,10 @@ class VoxPromptApp(rumps.App):
                 )
         self._shut_down = False
 
-        # Menü: Sprache-Item (DE/EN), drei Modi (aktueller mit Häkchen), Login-Item-Schalter, Quit.
+        # Menü: Sprache (DE/EN, aktuelle mit Häkchen), Updates, Login-Item-Schalter, Quit.
         self._language_items: dict[str, rumps.MenuItem] = {
             lang: rumps.MenuItem(LANGUAGE_LABELS[lang], callback=self._make_language_callback(lang))
             for lang in LANGUAGE_LABELS
-        }
-        self._mode_items: dict[Mode, rumps.MenuItem] = {
-            mode: rumps.MenuItem(MODE_LABELS[mode], callback=self._make_mode_callback(mode))
-            for mode in MODE_LABELS
         }
         self._login_item = rumps.MenuItem(
             "Beim Anmelden starten", callback=self._toggle_login_item
@@ -289,27 +276,19 @@ class VoxPromptApp(rumps.App):
             else None
         )
         menu = [self._language_items[l] for l in LANGUAGE_LABELS] + [None]
-        menu += [self._mode_items[m] for m in MODE_LABELS] + [None]
         if self._update_item is not None:
             menu.append(self._update_item)
         menu += [self._login_item, None, rumps.MenuItem("Quit", callback=self._on_quit)]
         self.menu = menu
-        self._sync_mode_menu()
         self._sync_login_item()
 
-        # Direkt-Hotkeys je Sprache und Modus (z. B. ⌘⌥D/E + ⌘⇧1/2/3) -> Umschaltung.
+        # Direkt-Hotkeys je Sprache (z. B. ⌃⌥D/E) -> Umschaltung.
         # Laufen im SELBEN Listener wie Push-to-Talk (zwei pynput-Listener crashen auf macOS).
         combos = {
-            spec: self._make_mode_callback(mode, sender=False)
-            for mode in MODE_HOTKEY_KEYS
-            if (spec := hotkeys.get(MODE_HOTKEY_KEYS[mode]))
-        }
-        # Sprach-Hotkeys nicht als Combos (kein Moduswechsel), sondern direkt.
-        combos.update({
             spec: self._make_language_callback(lang, sender=False)
             for lang in LANGUAGE_HOTKEY_KEYS
             if (spec := hotkeys.get(lang))
-        })
+        }
 
         self._recorder = Recorder()
         # Zähler statt Flag: bei zwei kurz aufeinanderfolgenden Diktaten würde der
@@ -334,14 +313,6 @@ class VoxPromptApp(rumps.App):
         # laufen im pynput-Thread, UI-Updates müssen aber auf den Main-Thread.
         self._status_timer = rumps.Timer(self._refresh_ui, 0.2)
 
-    @staticmethod
-    def _parse_mode(value: str) -> Mode:
-        try:
-            return Mode(value)
-        except ValueError:
-            print(f"[voxprompt] unbekannter Modus {value!r} — nutze 'cleanup'", flush=True)
-            return Mode.CLEANUP
-
     def run(self) -> None:  # type: ignore[override]
         self._status_timer.start()
         self._listener.start()
@@ -356,9 +327,8 @@ class VoxPromptApp(rumps.App):
         # Update-Check im Hintergrund (blockiert den Start nicht).
         if self._update_repo and self._check_updates_on_start:
             self._start_update_check(notify_if_current=False)
-        # Laya vorladen, damit das erste Auto-Diktat nicht auf das Laden wartet.
-        if self._mode == Mode.AUTO:
-            threading.Thread(target=self._get_laya, daemon=True).start()
+        # Laya vorladen, damit das erste Diktat nicht auf das Laden wartet.
+        threading.Thread(target=self._get_laya, daemon=True).start()
         if self._unload_after_s:
             self._idle_timer.start()
         self._register_exit_hooks()
@@ -455,24 +425,6 @@ class VoxPromptApp(rumps.App):
             except Exception as exc:
                 print(f"[voxprompt] LLM-Server-Stop fehlgeschlagen: {exc}", flush=True)
 
-    # --- Modus-Umschaltung ---
-
-    def _make_mode_callback(self, mode: Mode, sender: bool = True):
-        """Callback-Fabrik: Menü-Callbacks bekommen einen sender-Arg, Hotkeys nicht."""
-        if sender:
-            return lambda _sender: self._set_mode(mode)
-        return lambda: self._set_mode(mode)
-
-    def _set_mode(self, mode: Mode) -> None:
-        if mode == self._mode:
-            return
-        self._mode = mode
-        print(f"[voxprompt] Modus: {mode.value}", flush=True)
-        self._notify("Modus", MODE_LABELS[mode])
-        if mode == Mode.AUTO and self._laya is None:
-            threading.Thread(target=self._get_laya, daemon=True).start()
-        # Häkchen wird vom Timer (Main-Thread) synchronisiert.
-
     # --- Auto-Modus (Laya) ---
 
     def _get_laya(self):
@@ -512,10 +464,6 @@ class VoxPromptApp(rumps.App):
         front = f"{app.name} ({app.bundle_id})" if app else "?"
         reason = f"p_prompt={p:.3f}, app={app_name!r} [{front}], sprache={lang}"
         return mode, reason
-
-    def _sync_mode_menu(self) -> None:
-        for mode, item in self._mode_items.items():
-            item.state = 1 if mode == self._mode else 0
 
     # --- Sprach-Umschaltung ---
 
@@ -641,7 +589,7 @@ class VoxPromptApp(rumps.App):
             print(f"[voxprompt] {msg} — Aufnahme verschoben", flush=True)
             self._notify("Noch nicht bereit", msg)
             return
-        # Ziel-App merken, solange sie noch vorne ist (nur für den Auto-Modus).
+        # Ziel-App merken, solange sie noch vorne ist (Signal für Laya).
         self._recording_app = context.frontmost_app() if self._mode == Mode.AUTO else None
         try:
             self._recorder.start()
@@ -753,7 +701,7 @@ class VoxPromptApp(rumps.App):
                 except Exception as exc:
                     mode, reason = Mode.CLEANUP, f"Fehler: {exc}"
                 print(f"[voxprompt] Auto -> {mode.value} ({reason})", flush=True)
-                auto_label = f" (Auto: {MODE_LABELS[mode]})"
+                auto_label = f" ({RESULT_LABELS[mode]})"
 
             # 4. Nachbearbeitung im aktiven Modus; LLM-Fehler -> Rohtext-Fallback.
             self._processing_phase = {
@@ -911,7 +859,6 @@ class VoxPromptApp(rumps.App):
             self.icon = want_icon
             self.title = desired
 
-        self._sync_mode_menu()
         self._sync_language_menu()
         self._sync_update_item()
         self._drain_notifications()

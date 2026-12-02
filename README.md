@@ -8,7 +8,7 @@
 
 Local push-to-talk dictation tool for macOS. German-primary with English
 code-switching: local speech recognition (mlx-whisper) and local LLM post-processing
-in three modes: Raw, Cleaned, Prompt-optimized.
+that decides by itself whether a dictation is text to clean up or a prompt for an AI.
 
 ## Start
 
@@ -176,16 +176,18 @@ copying via ⌘V into the focused field. Additionally needs the macOS permission
 
 ## Modes
 
-Via the menu bar menu (current mode checked) or by hotkey:
+There is nothing to choose: for every dictation a small classifier (Laya) decides from
+the text, the app in front (e.g. Mail, Slack, Cursor, claude.ai) and the language which
+of the two results you get:
 
-| Mode | Hotkey | what it does |
-|------|--------|--------------|
-| **Raw** | ⌘⇧1 | raw transcript, no LLM |
-| **Cleaned** | ⌘⇧2 | clean up the transcript (punctuation, filler words, correct English spelling); default |
-| **Prompt** | ⌘⇧3 | turn a spoken thought-dump into a ready-to-use prompt (does NOT answer it) |
+| Result | what it does |
+|--------|--------------|
+| **Cleaned** | clean up the transcript (punctuation, filler words, correct English spelling) |
+| **Prompt** | turn a spoken thought-dump into a ready-to-use prompt (does NOT answer it) |
 
-The selected mode applies to the next recording. Hotkeys are configurable in
-[config.toml](config.toml) under `[hotkeys]`.
+The notification shows which one was chosen. If the classifier is not available,
+every dictation is cleaned up. The menu only offers the language (DE/EN, also via
+⌃⌥D / ⌃⌥E, configurable in [config.toml](config.toml) under `[hotkeys]`).
 
 ## Requirements (for later steps)
 

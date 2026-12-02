@@ -8,7 +8,7 @@
 
 Lokales Push-to-Talk-Diktiertool für macOS. Deutsch-primär mit englischem
 Code-Switching: lokale Spracherkennung (mlx-whisper) und lokale LLM-Nachbearbeitung
-in drei Modi: Roh, Bereinigt, Prompt-optimiert.
+die selbst entscheidet, ob ein Diktat ein zu bereinigender Text oder ein Prompt für eine KI ist.
 
 ## Start
 
@@ -176,16 +176,18 @@ Kopieren direkt per ⌘V ins fokussierte Feld ein. Braucht zusätzlich die macOS
 
 ## Modi
 
-Über das Menüleisten-Menü (aktueller Modus mit Häkchen) oder per Hotkey:
+Es gibt nichts auszuwählen: Bei jedem Diktat entscheidet ein kleiner Klassifikator
+(Laya) anhand des Textes, der App im Vordergrund (z. B. Mail, Slack, Cursor, claude.ai)
+und der Sprache, welches der beiden Ergebnisse du bekommst:
 
-| Modus | Hotkey | was es macht |
-|------|--------|--------------|
-| **Roh** | ⌘⇧1 | Rohtranskript, kein LLM |
-| **Bereinigt** | ⌘⇧2 | Transkript säubern (Interpunktion, Füllwörter, korrekte engl. Schreibweise); Default |
-| **Prompt** | ⌘⇧3 | aus gesprochenem Gedanken-Dump einen einsatzbereiten Prompt bauen (beantwortet ihn NICHT) |
+| Ergebnis | was es macht |
+|----------|--------------|
+| **Bereinigt** | Transkript säubern (Interpunktion, Füllwörter, korrekte engl. Schreibweise) |
+| **Prompt** | aus gesprochenem Gedanken-Dump einen einsatzbereiten Prompt bauen (beantwortet ihn NICHT) |
 
-Der gewählte Modus gilt für die nächste Aufnahme. Hotkeys sind in
-[config.toml](config.toml) unter `[hotkeys]` einstellbar.
+Die Benachrichtigung zeigt, was gewählt wurde. Ist der Klassifikator nicht verfügbar,
+wird jedes Diktat bereinigt. Im Menü bleibt nur die Sprache (DE/EN, auch per
+⌃⌥D / ⌃⌥E, einstellbar in [config.toml](config.toml) unter `[hotkeys]`).
 
 ## Voraussetzungen (für spätere Schritte)
 

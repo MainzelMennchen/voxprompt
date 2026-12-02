@@ -101,11 +101,6 @@ server_command = ["/Users/erik/.local/bin/mlx_lm.server", "--host", "{host}", "-
 # Sekunden, die auf das Hochfahren des Servers gewartet wird.
 server_startup_timeout = 30
 
-[modes]
-# Standardmodus beim Start: "auto" | "raw" | "cleanup" | "prompt"
-# auto: Laya entscheidet pro Diktat zwischen Bereinigt und Prompt (siehe [laya]).
-default_mode = "auto"
-
 [memory]
 # Nach so vielen Minuten ohne Diktat werden Whisper, das Sprachmodell und Laya
 # entladen (Speicher zurück ans System). Das nächste Diktat lädt sie neu und dauert
@@ -114,7 +109,7 @@ unload_after_minutes = 5
 
 [laya]
 # Eigener Laya-Klassifikator (voxprompt-laya-data), nach MLX exportiert mit
-# scripts/convert_mlx.py. Fehlt das Verzeichnis, wird im Auto-Modus nur bereinigt.
+# scripts/convert_mlx.py. Fehlt das Verzeichnis, wird jedes Diktat nur bereinigt.
 model_dir = "/Users/erik/dev/voxprompt-laya-data/models/voxprompt_laya_mlx"
 # Ab dieser Wahrscheinlichkeit gilt ein Diktat als Prompt. 0.5 = wie im Test
 # (95 % richtig; 4 von 181 Nicht-Prompts fälschlich als Prompt). Höher = vorsichtiger.
@@ -130,11 +125,6 @@ push_to_talk = "<alt_r>"
 # Verhalten der Push-to-Talk-Taste: "hold" (halten/loslassen) oder "toggle"
 # (einmal drücken startet, nochmal drücken stoppt — Fallback, falls Hold flakey).
 push_to_talk_mode = "hold"
-# Direkt-in-Modus-aufnehmen Hotkeys (Schritt 6). ⌘⇧4/5 sind macOS-Screenshots.
-mode_auto = "<cmd>+<shift>+0"
-mode_raw = "<cmd>+<shift>+1"
-mode_cleanup = "<cmd>+<shift>+2"
-mode_prompt = "<cmd>+<shift>+3"
 # Direkt-in-Sprache-aufnehmen Hotkeys (neu: Schritt X).
 lang_de = "<ctrl>+<alt>+d"
 lang_en = "<ctrl>+<alt>+e"
