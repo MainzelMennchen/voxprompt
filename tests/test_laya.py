@@ -48,6 +48,21 @@ def test_app_name_bekannt_unbekannt_und_browser() -> None:
     assert context.laya_app_name(safari, no_url) == "Browser (allgemein)"
 
 
+def test_app_zuordnungen_nur_auf_trainierte_namen() -> None:
+    """Jede Bundle-ID zeigt auf einen Namen, den Laya aus dem Training kennt."""
+    assert set(context.APP_NAMES.values()) <= context.TRAINED_APPS
+    assert {context.browser_category(u) for u in (None, "https://claude.ai", "https://chatgpt.com",
+                                                   "https://mail.google.com")} <= context.TRAINED_APPS
+    assert len(context.TRAINED_APPS) == 17
+
+
+def test_trainierte_namen_stimmen_mit_den_daten_ueberein() -> None:
+    if not (LAYA_DIR / "reference.jsonl").exists():
+        pytest.skip("exportiertes Laya-Modell nicht vorhanden")
+    rows = [json.loads(line) for line in open(LAYA_DIR / "reference.jsonl", encoding="utf-8")]
+    assert {r["state"]["app"] for r in rows} == context.TRAINED_APPS
+
+
 def test_sprache() -> None:
     assert context.detect_language("ich muss das noch mal mit dir besprechen und dann schauen wir") == "de"
     assert context.detect_language("can you please explain how this works and what I should do") == "en"

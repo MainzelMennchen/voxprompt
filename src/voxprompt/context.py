@@ -22,6 +22,15 @@ from dataclasses import dataclass
 
 GENERIC_BROWSER = "Browser (allgemein)"
 
+# Die 17 App-Namen aus dem Laya-Training. Nur diese kennt Laya; neue Apps werden
+# auf einen davon abgebildet. Ein neuer Name bräuchte ein neues Training.
+TRAINED_APPS = frozenset({
+    "Browser (Claude)", "Browser (ChatGPT)", "Browser (Gmail)", GENERIC_BROWSER,
+    "Cursor", "VS Code", "Terminal",
+    "Slack", "WhatsApp", "Discord", "Nachrichten", "Mail",
+    "Notizen", "Obsidian", "Erinnerungen", "Word", "Pages",
+})
+
 # Bundle-ID -> Name aus dem Laya-Training (bzw. nächstliegende Kategorie).
 APP_NAMES: dict[str, str] = {
     # Mail
@@ -29,6 +38,9 @@ APP_NAMES: dict[str, str] = {
     "com.microsoft.Outlook": "Mail",
     "com.readdle.smartemail-Mac": "Mail",
     "it.bloop.airmail2": "Mail",
+    "org.mozilla.thunderbird": "Mail",
+    "com.superhuman.electron": "Mail",
+    "com.freron.MailMate": "Mail",
     # Chat
     "net.whatsapp.WhatsApp": "WhatsApp",
     "desktop.WhatsApp": "WhatsApp",
@@ -39,19 +51,42 @@ APP_NAMES: dict[str, str] = {
     "com.microsoft.teams2": "Slack",
     "com.microsoft.teams": "Slack",
     "com.hnc.Discord": "Discord",
+    "com.facebook.archon": "WhatsApp",           # Messenger
+    "com.apple.FaceTime": "Nachrichten",
     # Notizen/Dokumente
     "md.obsidian": "Obsidian",
+    "notion.id": "Obsidian",
+    "com.logseq.logseq": "Obsidian",
+    "com.lukilabs.lukiapp": "Obsidian",          # Craft
     "com.apple.Notes": "Notizen",
     "net.shinyfrog.bear": "Notizen",
-    "notion.id": "Obsidian",
+    "com.apple.Stickies": "Notizen",
+    "com.apple.freeform": "Notizen",
+    "com.apple.journal": "Notizen",
+    "com.goodnotesapp.x": "Notizen",
     "com.apple.reminders": "Erinnerungen",
+    "com.apple.iCal": "Erinnerungen",            # Kalender
+    "com.culturedcode.ThingsMac": "Erinnerungen",
+    "com.todoist.mac.Todoist": "Erinnerungen",
     "com.microsoft.Word": "Word",
-    "com.apple.iWork.Pages": "Pages",
-    "com.apple.TextEdit": "Pages",
+    "com.microsoft.Powerpoint": "Word",
+    "com.microsoft.Excel": "Word",
     "com.google.Chrome.app.docs": "Word",
+    "TeXShop": "Word",
+    "com.apple.Pages": "Pages",                  # Pages (Creator Studio)
+    "com.apple.iWork.Pages": "Pages",
+    "com.apple.Keynote": "Pages",
+    "com.apple.iWork.Keynote": "Pages",
+    "com.apple.Numbers": "Pages",
+    "com.apple.iWork.Numbers": "Pages",
+    "com.apple.TextEdit": "Pages",
     # KI-Apps (im Training nur als Browser-Variante vorhanden)
-    "com.openai.chat": "Browser (ChatGPT)",
     "com.anthropic.claudefordesktop": "Browser (Claude)",
+    "com.openai.chat": "Browser (ChatGPT)",
+    "ai.perplexity.mac": "Browser (ChatGPT)",
+    "com.apple.campo": "Browser (ChatGPT)",      # Siri AI
+    "ai.unsloth.studio": "Browser (ChatGPT)",
+    "ai.elementlabs.lmstudio": "Browser (ChatGPT)",
     # Code
     "com.todesktop.230313mzl4w4u92": "Cursor",
     "com.microsoft.VSCode": "VS Code",
@@ -62,6 +97,12 @@ APP_NAMES: dict[str, str] = {
     "com.jetbrains.pycharm": "VS Code",
     "com.jetbrains.pycharm.ce": "VS Code",
     "com.jetbrains.intellij": "VS Code",
+    "com.jetbrains.CLion": "VS Code",
+    "com.jetbrains.WebStorm": "VS Code",
+    "cc.arduino.IDE2": "VS Code",
+    "org.godotengine.godot": "VS Code",
+    "org.python.IDLE": "VS Code",
+    "com.sublimetext.4": "VS Code",
     "com.apple.Terminal": "Terminal",
     "com.googlecode.iterm2": "Terminal",
     "dev.warp.Warp-Stable": "Terminal",
