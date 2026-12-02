@@ -29,28 +29,52 @@ ProgressCb = Callable[[str, int, int], None]
 def required_models(config: dict) -> dict[str, str]:
     """Liefert {Anzeigename: HF-Repo} der für das aktuelle Setup nötigen Modelle.
 
-    Im inprocess-Backend zählen auch die per-Modus-Modelle (cleanup_model/
-    prompt_model) dazu — die App lädt sie beim Moduswechsel und braucht sie
-    daher lokal. Doppelte Repos werden nur einmal aufgeführt.
+    Whisper immer. Sprachmodelle nur, soweit sie in-process über MLX laufen — die
+    muss die App lokal vorhalten. Was über HTTP an einen Server geht (Unsloth
+    Desktop, LM Studio), lädt dieser Server selbst und zählt hier nicht.
+
+    Das Backend wird pro Modus bestimmt: `cleanup_backend`/`prompt_backend` mit
+    `llm_backend` als Default. Dadurch wird auch der Mischbetrieb korrekt erfasst
+    (Bereinigen über HTTP, Prompt in-process). Doppelte Repos nur einmal.
     """
     transcription = config.get("transcription", {})
     llm = config.get("llm", {})
     models = {"Spracherkennung": transcription.get("whisper_model", DEFAULT_WHISPER)}
-    if llm.get("llm_backend", "endpoint") == "inprocess":
-        seen: set[str] = set()
-        for label, repo in (
-            ("Sprachmodell", llm.get("llm_model")),
-            ("Sprachmodell (Bereinigen)", llm.get("cleanup_model")),
-            ("Sprachmodell (Prompt)", llm.get("prompt_model")),
-        ):
-            if repo and repo not in seen:
-                models[label] = repo
-                seen.add(repo)
+    default_backend = llm.get("llm_backend", "endpoint")
+    entries = (
+        ("Sprachmodell", llm.get("llm_model"), default_backend),
+        ("Sprachmodell (Bereinigen)", llm.get("cleanup_model"),
+         llm.get("cleanup_backend") or default_backend),
+        ("Sprachmodell (Prompt)", llm.get("prompt_model"),
+         llm.get("prompt_backend") or default_backend),
+    )
+    seen: set[str] = set()
+    for label, repo, backend in entries:
+        if backend == "inprocess" and repo and repo not in seen:
+            models[label] = repo
+            seen.add(repo)
     return models
 
 
+def is_local_path(repo: str) -> bool:
+    """True, wenn `repo` ein lokales Modellverzeichnis ist statt einer HF-Repo-ID.
+
+    Per-Modus-Modelle dürfen auf lokale Ordner zeigen (z. B. das fusionierte
+    prompt-tuner-Finetune). Solche Pfade gibt es nicht auf dem Hub — sie dürfen
+    weder als „fehlend" gelten noch einen Download auslösen.
+    """
+    if not repo:
+        return False
+    return os.path.isdir(os.path.expanduser(repo))
+
+
 def is_cached(repo: str) -> bool:
-    """True, wenn der vollständige Snapshot lokal im HF-Cache liegt (kein Netz)."""
+    """True, wenn das Modell lokal verfügbar ist (kein Netz).
+
+    Lokaler Ordner -> vorhanden. Sonst: liegt der vollständige HF-Snapshot im Cache?
+    """
+    if is_local_path(repo):
+        return True
     try:
         snapshot_download(repo, local_files_only=True)
         return True

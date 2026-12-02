@@ -42,6 +42,8 @@ lang_en = "<ctrl>+<alt>+e"
 [audio]
 vad_aggressiveness = 2
 min_speech_ms = 200
+# Notbremse gegen hängende Aufnahmen (verlorenes Loslassen-Event). 0 = aus.
+max_recording_seconds = 120
 
 [output]
 auto_paste = false

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import tempfile
 import threading
+import time
 
 import numpy as np
 import sounddevice as sd
@@ -90,6 +91,7 @@ class Recorder:
         self._stream: sd.InputStream | None = None
         self._recording = False
         self._last_duration = 0.0
+        self._started_at: float | None = None
         self._lock = threading.Lock()
 
     def _callback(self, indata, frames, time_info, status) -> None:  # noqa: ANN001
@@ -99,20 +101,52 @@ class Recorder:
             if self._recording:
                 self._frames.append(indata.copy())
 
+    def _close_stream(self) -> None:
+        """Schließt den aktuellen Stream (fehlertolerant) und gibt ihn frei."""
+        stream, self._stream = self._stream, None
+        if stream is None:
+            return
+        try:
+            stream.stop()
+        except Exception as exc:
+            print(f"[audio] Stream-Stop fehlgeschlagen: {exc}", flush=True)
+        try:
+            stream.close()
+        except Exception as exc:
+            print(f"[audio] Stream-Close fehlgeschlagen: {exc}", flush=True)
+
     def start(self) -> None:
-        """Beginnt das Streaming vom Mikrofon in den Puffer."""
+        """Beginnt das Streaming vom Mikrofon in den Puffer.
+
+        `_recording` wird bewusst ERST gesetzt, wenn der Stream wirklich läuft:
+        schlägt das Öffnen fehl (Gerät belegt, Bluetooth-Wechsel, Mikrofonrecht
+        entzogen), bliebe die App sonst im Zustand "nimmt auf" hängen — rotes Icon,
+        aber kein Audio — und der Stream würde lecken. Beides führte zu Aufnahmen,
+        die nie verarbeitet wurden.
+        """
         with self._lock:
             if self._recording:
                 return
             self._frames = []
-            self._recording = True
-        self._stream = sd.InputStream(
+        self._close_stream()  # Reste eines vorherigen Fehlversuchs aufräumen
+        stream = sd.InputStream(
             samplerate=self.sample_rate,
             channels=self.channels,
             dtype="float32",
             callback=self._callback,
         )
-        self._stream.start()
+        try:
+            stream.start()
+        except Exception:
+            try:
+                stream.close()
+            except Exception:
+                pass
+            raise
+        self._stream = stream
+        with self._lock:
+            self._recording = True
+            self._started_at = time.monotonic()
 
     def stop(self) -> str | None:
         """Stoppt die Aufnahme, schreibt eine temporäre WAV-Datei, gibt deren Pfad zurück.
@@ -120,14 +154,16 @@ class Recorder:
         Gibt None zurück, wenn nicht aufgenommen wurde oder kein Audio anfiel.
         """
         with self._lock:
-            if not self._recording:
-                return None
+            was_recording = self._recording
             self._recording = False
+            self._started_at = None
 
-        if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
+        # Immer schließen — auch wenn gar nicht aufgenommen wurde: ein Stream aus
+        # einem fehlgeschlagenen Start würde sonst offen bleiben und PortAudio
+        # über die Zeit die Geräte-Handles aufbrauchen.
+        self._close_stream()
+        if not was_recording:
+            return None
 
         with self._lock:
             frames = self._frames
@@ -150,6 +186,18 @@ class Recorder:
         """Ob gerade aufgenommen wird."""
         with self._lock:
             return self._recording
+
+    @property
+    def recording_seconds(self) -> float:
+        """Wie lange die laufende Aufnahme schon dauert (0.0, wenn keine läuft).
+
+        Für den Hänger-Watchdog in app.py: geht ein 'release' verloren (deaktivierter
+        Event-Tap, App-Wechsel), läuft die Aufnahme sonst unbegrenzt weiter.
+        """
+        with self._lock:
+            if not self._recording or self._started_at is None:
+                return 0.0
+            return time.monotonic() - self._started_at
 
     @property
     def last_duration(self) -> float:

@@ -2,6 +2,38 @@
 
 from __future__ import annotations
 
+from voxprompt import models as models_mod
+
+
+def test_lokaler_pfad_gilt_als_vorhanden(tmp_path) -> None:
+    """Ein lokales Modellverzeichnis darf keinen Download auslösen."""
+    d = tmp_path / "prompt-tuner-8b"
+    d.mkdir()
+    assert models_mod.is_local_path(str(d)) is True
+    assert models_mod.is_cached(str(d)) is True
+    assert models_mod.is_local_path(str(tmp_path / "gibtsnicht")) is False
+    assert models_mod.is_local_path("") is False
+
+
+def test_required_models_beachtet_backend_pro_modus(tmp_path) -> None:
+    """Nur in-process laufende Modelle muss die App selbst vorhalten."""
+    cfg = {
+        "transcription": {"whisper_model": "whisper-x"},
+        "llm": {
+            "llm_backend": "endpoint",
+            "llm_model": "server-modell",
+            "cleanup_model": "gguf-auf-dem-server",
+            "cleanup_backend": "endpoint",
+            "prompt_model": "mlx/finetune",
+            "prompt_backend": "inprocess",
+        },
+    }
+    req = models_mod.required_models(cfg)
+    assert req == {"Spracherkennung": "whisper-x", "Sprachmodell (Prompt)": "mlx/finetune"}
+    # Reines endpoint-Setup: nur Whisper.
+    cfg["llm"]["prompt_backend"] = "endpoint"
+    assert models_mod.required_models(cfg) == {"Spracherkennung": "whisper-x"}
+
 import importlib
 
 import voxprompt.models as models
