@@ -169,27 +169,50 @@ def browser_url(bundle_id: str, timeout: float = 1.0) -> str | None:
     return url if out.returncode == 0 and url else None
 
 
-def browser_category(url: str | None) -> str:
+def url_host(url: str | None) -> str | None:
+    """Hostname einer URL in Kleinbuchstaben (ohne Pfad/Query), sonst None."""
     if not url:
-        return GENERIC_BROWSER
+        return None
     m = re.match(r"^[a-z][a-z0-9+.-]*://([^/:?#]+)", url.strip(), re.IGNORECASE)
-    host = m.group(1).lower() if m else ""
+    return m.group(1).lower() if m else None
+
+
+def browser_category(url: str | None) -> str:
+    host = url_host(url) or ""
     for pattern, name in _URL_RULES:
         if re.search(pattern, host):
             return name
     return GENERIC_BROWSER
 
 
+@dataclass(frozen=True)
+class Target:
+    """Ziel eines Diktats: Laya-Kategorie plus Rohdaten fürs Protokoll.
+
+    Die Rohdaten (Name, Bundle-ID, Host) erlauben es, alte Diktate später neuen
+    Kategorien zuzuordnen; gespeichert wird bewusst nur der Host, nie die ganze URL.
+    """
+
+    category: str
+    name: str | None = None
+    bundle_id: str | None = None
+    url_host: str | None = None
+
+
+def resolve_target(app: FrontApp | None, url_lookup=browser_url) -> Target:
+    if app is None:
+        return Target(GENERIC_BROWSER)
+    if app.bundle_id in BROWSERS:
+        host = url_host(url_lookup(app.bundle_id))
+        url = f"https://{host}/" if host else None
+        return Target(browser_category(url), app.name, app.bundle_id, host)
+    # Unbekannte App: die neutralste Trainingskategorie (dort kommen beide Labels vor).
+    return Target(APP_NAMES.get(app.bundle_id, GENERIC_BROWSER), app.name, app.bundle_id)
+
+
 def laya_app_name(app: FrontApp | None, url_lookup=browser_url) -> str:
     """Name der Ziel-App im Laya-Trainingsformat."""
-    if app is None:
-        return GENERIC_BROWSER
-    if app.bundle_id in BROWSERS:
-        return browser_category(url_lookup(app.bundle_id))
-    if app.bundle_id in APP_NAMES:
-        return APP_NAMES[app.bundle_id]
-    # Unbekannte App: die neutralste Trainingskategorie (dort kommen beide Labels vor).
-    return GENERIC_BROWSER
+    return resolve_target(app, url_lookup).category
 
 
 # --- Sprache --------------------------------------------------------------------

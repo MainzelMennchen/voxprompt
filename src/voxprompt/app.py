@@ -21,11 +21,12 @@ import threading
 import time
 import tomllib
 import webbrowser
+from dataclasses import asdict
 from pathlib import Path
 
 import rumps
 
-from voxprompt import __version__, audio, context, datalog, login_item, models, modes, output, transcribe, updates
+from voxprompt import __version__, audio, context, datalog, dictlog, login_item, models, modes, output, transcribe, updates
 from voxprompt.audio import Recorder
 from voxprompt.hotkeys import HotkeyListener
 from voxprompt.llm import LLMError, create_llm
@@ -210,6 +211,13 @@ class VoxPromptApp(rumps.App):
         self._training_log_path = log_cfg.get("training_log", "~/voxprompt_data/log.jsonl")
         self._training_log_label = log_cfg.get("training_log_model", "prompt-tuner-8b-v2")
         self._training_source_model = log_cfg.get("training_source_model", "")
+        # Diktat-Protokoll (dictlog.py): jedes Diktat + Korrekturen/Markierungen, lokal.
+        # Grundlage, um Laya und das E4B mit echten Diktaten zu verbessern. Leer = aus.
+        self._dictlog = dictlog.DictationLog(
+            log_cfg.get("dictation_log", ""), save_audio=log_cfg.get("save_audio", False)
+        )
+        # Letztes fertiges Diktat (für Korrektur-/Markier-Kürzel).
+        self._last: dict | None = None
 
         # Update-Hinweis (Option 1): GitHub-Release gegen __version__ prüfen und im
         # Menü melden — kein Self-Update, der Nutzer lädt das DMG selbst. Leeres
@@ -296,6 +304,14 @@ class VoxPromptApp(rumps.App):
             for lang in LANGUAGE_HOTKEY_KEYS
             if (spec := hotkeys.get(lang))
         }
+        # Korrektur (Laya lag falsch -> anderer Modus) und Markierung (Ergebnis schlecht).
+        # Leerer String in der Config schaltet ein Kürzel ab.
+        for key, default, callback in (
+            ("correct_last", "<ctrl>+<alt>+k", self._correct_last),
+            ("flag_last", "<ctrl>+<alt>+f", self._flag_last),
+        ):
+            if spec := hotkeys.get(key, default):
+                combos[spec] = callback
 
         self._recorder = Recorder()
         # Zähler statt Flag: bei zwei kurz aufeinanderfolgenden Diktaten würde der
@@ -455,22 +471,102 @@ class VoxPromptApp(rumps.App):
                 self._notify("Auto-Modus: Laya nicht verfügbar", "Diktate werden nur bereinigt.")
             return self._laya
 
-    def _decide_mode(self, text: str, language: str, app: "context.FrontApp | None") -> tuple[Mode, str]:
+    def _decide_mode(
+        self, text: str, language: str, app: "context.FrontApp | None"
+    ) -> tuple[Mode, str, dict]:
         """Auto-Modus: Laya entscheidet zwischen Bereinigt und Prompt.
 
-        Rückgabe: (Modus, kurze Begründung fürs Log). Ohne Laya -> Bereinigt (die
-        harmlose Wahl: ein bereinigter Text ist nie falsch, ein ungewollter Prompt schon).
+        Rückgabe: (Modus, kurze Begründung fürs Konsolen-Log, Details fürs Protokoll).
+        Ohne Laya -> Bereinigt (die harmlose Wahl: ein bereinigter Text ist nie falsch,
+        ein ungewollter Prompt schon).
         """
+        target = context.resolve_target(app, context.browser_url)
+        lang = context.detect_language(text, fallback=language)
+        info = {
+            "target": asdict(target),
+            "language": lang,
+            "threshold": self._laya_threshold,
+            "model": os.path.basename(self._laya_dir.rstrip("/")) or None,
+            "p_prompt": None,
+            "decision": Mode.CLEANUP.value,
+        }
         laya = self._get_laya()
         if laya is None:
-            return Mode.CLEANUP, "Laya nicht verfügbar"
-        app_name = context.laya_app_name(app)
-        lang = context.detect_language(text, fallback=language)
-        p = laya.p_prompt(app_name, lang, text)
+            info["error"] = self._laya_error
+            return Mode.CLEANUP, "Laya nicht verfügbar", info
+        p = laya.p_prompt(target.category, lang, text)
         mode = Mode.PROMPT if p >= self._laya_threshold else Mode.CLEANUP
+        info.update(p_prompt=round(p, 4), decision=mode.value)
         front = f"{app.name} ({app.bundle_id})" if app else "?"
-        reason = f"p_prompt={p:.3f}, app={app_name!r} [{front}], sprache={lang}"
-        return mode, reason
+        reason = f"p_prompt={p:.3f}, app={target.category!r} [{front}], sprache={lang}"
+        return mode, reason, info
+
+    # --- Korrektur & Markierung (Daten für Laya v2 / E4B v2) ---
+
+    def _correct_last(self) -> None:
+        """Kürzel: letztes Diktat im anderen Modus neu erzeugen (Laya lag falsch)."""
+        last = self._last
+        if last is None:
+            self._notify("Nichts zu korrigieren", "Noch kein Diktat seit dem Start.")
+            return
+        if self._processing:
+            self._notify("Bitte kurz warten", "Ein Diktat wird gerade verarbeitet.")
+            return
+        self._begin_processing()
+        threading.Thread(target=self._run_correction, args=(last,), daemon=True).start()
+
+    def _run_correction(self, last: dict) -> None:
+        new_mode = Mode.PROMPT if last["mode"] == Mode.CLEANUP else Mode.CLEANUP
+        try:
+            self._processing_phase = (
+                ProcessingPhase.PROMPTING if new_mode == Mode.PROMPT else ProcessingPhase.CLEANING
+            )
+            t0 = time.monotonic()
+            try:
+                final = modes.process(
+                    new_mode,
+                    last["transcript"],
+                    self._mode_llms.get(new_mode, self._llm),
+                    language=last["language"],
+                    model_override=self._mode_models.get(new_mode),
+                    request_overrides=self._mode_request_overrides.get(new_mode),
+                    prompt_set=self._prompt_set,
+                )
+            except Exception as exc:
+                print(f"[voxprompt] Korrektur fehlgeschlagen: {exc}", flush=True)
+                self._notify("Korrektur fehlgeschlagen", str(exc))
+                return
+            print(f"[voxprompt] Korrektur: {last['mode'].value} -> {new_mode.value}", flush=True)
+            self._deliver(final, f"Korrigiert: {RESULT_LABELS[new_mode]} – einfügen mit ⌘V", new_mode)
+            self._dictlog.write({
+                "type": "correction",
+                "ref": last["id"],
+                "from": last["mode"].value,
+                "to": new_mode.value,
+                "output": final,
+                "llm_s": round(time.monotonic() - t0, 2),
+            })
+            if self._last is last:  # inzwischen kein neues Diktat
+                self._last = dict(last, mode=new_mode, output=final)
+        finally:
+            self._processing_phase = None
+            self._mark_activity()
+            self._end_processing()
+
+    def _flag_last(self) -> None:
+        """Kürzel: letztes Ergebnis als schlecht markieren (für die nächste Trainingsrunde)."""
+        last = self._last
+        if last is None:
+            self._notify("Nichts zu markieren", "Noch kein Diktat seit dem Start.")
+            return
+        if not self._dictlog.enabled:
+            self._notify("Protokoll ist aus", "In config.toml unter [logging] dictation_log setzen.")
+            return
+        self._dictlog.write({
+            "type": "flag", "ref": last["id"], "mode": last["mode"].value, "output": last["output"],
+        })
+        print(f"[voxprompt] markiert: {last['id']}", flush=True)
+        self._notify("Als schlecht markiert", "Wird beim nächsten Training berücksichtigt.")
 
     # --- Sprach-Umschaltung ---
 
@@ -629,7 +725,10 @@ class VoxPromptApp(rumps.App):
         # Transkription ist langsam -> in eigenem Thread, damit der Hotkey-Worker
         # frei bleibt und das Icon "verarbeitet" anzeigen kann.
         threading.Thread(
-            target=self._process, args=(wav_path, mode, language, target_app), daemon=True
+            target=self._process,
+            args=(wav_path, mode, language, target_app),
+            kwargs={"duration_s": self._recorder.last_duration},
+            daemon=True,
         ).start()
 
     def _on_tap_recovered(self) -> None:
@@ -663,38 +762,69 @@ class VoxPromptApp(rumps.App):
         threading.Thread(target=self._stop_recording, daemon=True).start()
 
     def _process(
-        self, wav_path: str, mode: Mode, language: str, target_app: "context.FrontApp | None" = None
+        self,
+        wav_path: str,
+        mode: Mode,
+        language: str,
+        target_app: "context.FrontApp | None" = None,
+        duration_s: float | None = None,
     ) -> None:
-        """Pipeline: VAD -> Transkription -> Halluzinations-Guard -> Modus -> Ausgabe.
+        """Pipeline: VAD -> Transkription -> Halluzinations-Guard -> Laya -> Modus -> Ausgabe.
 
         Jede Stufe fängt ihre Fehler ab und meldet sie als Notification, statt die
-        App abstürzen zu lassen. Die aktuelle Phase wird in _processing_phase gesetzt,
-        damit _refresh_ui() phasen-spezifische Emoji-Titel anzeigen kann.
-        `mode`/`language` sind beim Aufnahmestopp festgehalten worden.
+        App abstürzen zu lassen. Die aktuelle Phase wird in _processing_phase gesetzt
+        (Menüleisten-Symbol). `mode`/`language` sind beim Aufnahmestopp festgehalten
+        worden. Jedes Diktat landet mit Status im Diktat-Protokoll (dictlog.py).
         """
+        rec_id = dictlog.new_id()
+        t_start = time.monotonic()
+        timings: dict[str, float] = {}
+        rec: dict = {
+            "type": "dictation",
+            "id": rec_id,
+            "app_version": __version__,
+            "status": "error",
+            "duration_s": round(duration_s, 2) if duration_s else None,
+            "ui_language": language,
+            "target": None,
+            "transcript": None,
+            "laya": None,
+            "mode": None,
+            "llm": None,
+            "output": None,
+            "audio": None,
+            "timings": timings,
+        }
         try:
             # 1. VAD: stille/leere Aufnahme gar nicht erst transkribieren.
             self._processing_phase = ProcessingPhase.TRANSCRIBING
             if not audio.contains_speech(
                 wav_path, self._vad_aggressiveness, self._min_speech_ms
             ):
+                rec["status"] = "silence"
                 print("[voxprompt] Stille erkannt — übersprungen", flush=True)
                 self._notify("Stille", "Keine Sprache erkannt — nichts transkribiert.")
                 return
+            rec["audio"] = self._dictlog.keep_audio(wav_path, rec_id)
 
             # 2. Transkription.
+            t0 = time.monotonic()
             try:
                 print("[voxprompt] transkribiere …", flush=True)
                 raw = transcribe.transcribe(
                     wav_path, model=self._whisper_model, language=language
                 )
             except Exception as exc:
+                rec.update(status="transcribe_error", error=str(exc))
                 print(f"[voxprompt] Transkription fehlgeschlagen: {exc}", flush=True)
                 self._notify("Transkription fehlgeschlagen", str(exc))
                 return
+            timings["transcribe_s"] = round(time.monotonic() - t0, 2)
+            rec["transcript"] = raw
 
             # 3. Halluzinations-Guard: leeres/unsicheres Transkript verwerfen.
             if not raw or transcribe.looks_like_hallucination(raw):
+                rec["status"] = "hallucination"
                 print(f"[voxprompt] verworfen (Halluzination/leer): {raw!r}", flush=True)
                 self._notify("Verworfen", "Unsicheres oder leeres Transkript verworfen.")
                 return
@@ -703,12 +833,17 @@ class VoxPromptApp(rumps.App):
             auto_label = ""
             if mode == Mode.AUTO:
                 self._processing_phase = ProcessingPhase.DECIDING
+                t0 = time.monotonic()
                 try:
-                    mode, reason = self._decide_mode(raw, language, target_app)
+                    mode, reason, info = self._decide_mode(raw, language, target_app)
                 except Exception as exc:
-                    mode, reason = Mode.CLEANUP, f"Fehler: {exc}"
+                    mode, reason, info = Mode.CLEANUP, f"Fehler: {exc}", {"error": str(exc)}
+                timings["decide_s"] = round(time.monotonic() - t0, 3)
+                rec["target"] = info.pop("target", None)
+                rec["laya"] = info
                 print(f"[voxprompt] Auto -> {mode.value} ({reason})", flush=True)
                 auto_label = f" ({RESULT_LABELS[mode]})"
+            rec["mode"] = mode.value
 
             # 4. Nachbearbeitung im aktiven Modus; LLM-Fehler -> Rohtext-Fallback.
             self._processing_phase = {
@@ -716,8 +851,10 @@ class VoxPromptApp(rumps.App):
                 Mode.CLEANUP: ProcessingPhase.CLEANING,
                 Mode.PROMPT: ProcessingPhase.PROMPTING,
             }[mode]
+            model_for_mode = self._mode_models.get(mode)
+            rec["llm"] = {"model": model_for_mode, "prompt_set": self._prompt_set}
+            t0 = time.monotonic()
             try:
-                model_for_mode = self._mode_models.get(mode)
                 final = modes.process(
                     mode,
                     raw,
@@ -727,6 +864,7 @@ class VoxPromptApp(rumps.App):
                     request_overrides=self._mode_request_overrides.get(mode),
                     prompt_set=self._prompt_set,
                 )
+                rec["status"] = "ok"
                 title = f"Text bereit{auto_label} – einfügen mit ⌘V"
                 if (
                     mode == Mode.PROMPT
@@ -739,18 +877,29 @@ class VoxPromptApp(rumps.App):
                         self._training_log_path, self._training_log_label, raw, final
                     )
             except LLMError as exc:
+                rec.update(status="llm_error", error=str(exc))
                 print(f"[voxprompt] LLM-Fehler, nutze Rohtext: {exc}", flush=True)
                 self._notify("LLM nicht verfügbar – Rohtext kopiert", str(exc))
                 final = raw
                 title = f"Rohtext bereit{auto_label} – einfügen mit ⌘V"
             except Exception as exc:
+                rec.update(status="error", error=str(exc))
                 print(f"[voxprompt] Nachbearbeitung fehlgeschlagen: {exc}", flush=True)
                 self._notify("Nachbearbeitung fehlgeschlagen", str(exc))
                 return
+            timings["llm_s"] = round(time.monotonic() - t0, 2)
+            rec["output"] = final
 
             # 5. Ausgabe.
             self._deliver(final, title, mode)
+            if mode in (Mode.CLEANUP, Mode.PROMPT):
+                self._last = {
+                    "id": rec_id, "transcript": raw, "language": language,
+                    "mode": mode, "output": final,
+                }
         finally:
+            timings["total_s"] = round(time.monotonic() - t_start, 2)
+            self._dictlog.write(rec)
             self._processing_phase = None
             self._mark_activity()  # Leerlauf zählt ab dem Ende des Diktats
             self._end_processing()

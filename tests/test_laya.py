@@ -179,4 +179,5 @@ def test_immer_auto_ohne_modusauswahl(monkeypatch) -> None:
     titles = list(vox.menu.keys())
     assert "DE" in titles and "EN" in titles
     assert not {"Auto", "Roh", "Bereinigt", "Prompt"} & set(titles)
-    assert len(vox._listener._hotkeys) == 1  # nur lang_de, mode_raw wird ignoriert
+    # lang_de + Korrektur (⌃⌥K) + Markierung (⌃⌥F); mode_raw wird ignoriert
+    assert len(vox._listener._hotkeys) == 3

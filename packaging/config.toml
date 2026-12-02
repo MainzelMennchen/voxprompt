@@ -32,6 +32,8 @@ push_to_talk = "<alt_r>"
 push_to_talk_mode = "hold"
 lang_de = "<ctrl>+<alt>+d"
 lang_en = "<ctrl>+<alt>+e"
+correct_last = "<ctrl>+<alt>+k"
+flag_last = ""
 
 [audio]
 vad_aggressiveness = 2
@@ -57,6 +59,8 @@ check_on_start = true
 check_interval_hours = 24
 
 [logging]
+# Diktat-Protokoll: in der verteilten App aus (enthält alles Diktierte).
+dictation_log = ""
 # Trainingspaare werden NUR geloggt, wenn der Prompt-Modus mit exakt
 # training_source_model gelaufen ist (das schon trainierte Finetune) —
 # Outputs anderer Modelle verunreinigen die Trainingsdaten und bleiben draußen.

@@ -189,6 +189,16 @@ Die Benachrichtigung zeigt, was gewählt wurde. Ist der Klassifikator nicht verf
 wird jedes Diktat bereinigt. Im Menü bleibt nur die Sprache (DE/EN, auch per
 ⌃⌥D / ⌃⌥E, einstellbar in [config.toml](config.toml) unter `[hotkeys]`).
 
+Zwei weitere Kürzel helfen, die Modelle mit echter Nutzung zu verbessern:
+
+- **⌃⌥K** – falsch entschieden: das letzte Diktat im anderen Modus neu erzeugen (Bereinigt ↔ Prompt).
+- **⌃⌥F** – das letzte Ergebnis war schlecht: für die nächste Trainingsrunde markieren.
+
+Ist `[logging] dictation_log` gesetzt, landet jedes Diktat (Transkript, Ziel-App, Entscheidung,
+Ergebnis, Zeiten) samt Korrekturen und Markierungen in einer lokalen JSONL-Datei, optional mit
+Audio. Sie verlässt den Rechner nie; `scripts/dictation_report.py` wertet sie aus. In der
+verteilten App ist das Protokoll aus.
+
 ## Voraussetzungen (für spätere Schritte)
 
 - Python 3.12, [uv](https://docs.astral.sh/uv/)

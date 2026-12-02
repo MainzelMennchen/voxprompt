@@ -128,6 +128,11 @@ push_to_talk_mode = "hold"
 # Direkt-in-Sprache-aufnehmen Hotkeys (neu: Schritt X).
 lang_de = "<ctrl>+<alt>+d"
 lang_en = "<ctrl>+<alt>+e"
+# Laya lag falsch: letztes Diktat im anderen Modus neu erzeugen (Bereinigt <-> Prompt),
+# kommt in die Zwischenablage und als Korrektur ins Protokoll. Leer = aus.
+correct_last = "<ctrl>+<alt>+k"
+# Letztes Ergebnis war schlecht (z. B. Zahl falsch, etwas dazuerfunden): nur markieren.
+flag_last = "<ctrl>+<alt>+f"
 
 [audio]
 # Sprachaktivitätserkennung (VAD) vor der Transkription, gegen Geistertext bei Stille.
@@ -160,6 +165,16 @@ check_on_start = true
 check_interval_hours = 24
 
 [logging]
+# Diktat-Protokoll (lokal, gehört NIE ins Repo): jedes Diktat mit Transkript, Ziel-App
+# (Kategorie, App-Name, Bundle-ID, nur der Host bei Browsern), Laya-Wahrscheinlichkeit
+# und -Entscheidung, Modell, Ergebnis, Zeiten und Status; dazu Korrekturen (⌃⌥K) und
+# Markierungen (⌃⌥F). Datengrundlage für Laya v2 und das nächste E4B-Training.
+# Auswertung: uv run python scripts/dictation_report.py. Leer = aus.
+dictation_log = "~/voxprompt_data/dictations.jsonl"
+# Aufnahmen zusätzlich als WAV in ~/voxprompt_data/audio/ (gut 30 KB pro Sekunde), um
+# später z. B. Erkennungsfehler von Whisper von Fehlern des Sprachmodells zu trennen.
+save_audio = true
+
 # Trainingsdaten fürs nächste Finetune: jedes ERFOLGREICHE Prompt-Modus-Paar
 # (rohes Diktat -> Optimierer-Output) wird als JSONL-Zeile angehängt — aber NUR,
 # wenn das Prompt-Modus-Modell exakt training_source_model ist (das schon
