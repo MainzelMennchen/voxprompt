@@ -56,6 +56,49 @@ def _draw_microphone(img: Image.Image, color: tuple[int, int, int, int]) -> None
     d.line([cx - foot_w / 2, stem_bot, cx + foot_w / 2, stem_bot], fill=color, width=lw)
 
 
+def _draw_waveform(img: Image.Image, color: tuple[int, int, int, int]) -> None:
+    """Aufnahme: fünf abgerundete Pegelbalken (wie die macOS-Diktier-Anzeige)."""
+    w, h = img.size
+    s = min(w, h)
+    d = ImageDraw.Draw(img)
+    bar_w = s * 0.12
+    gap = s * 0.065
+    heights = (0.30, 0.56, 0.74, 0.56, 0.30)
+    total = len(heights) * bar_w + (len(heights) - 1) * gap
+    x = (w - total) / 2
+    for rel in heights:
+        bh = s * rel
+        top = (h - bh) / 2
+        d.rounded_rectangle([x, top, x + bar_w, top + bh], radius=bar_w / 2, fill=color)
+        x += bar_w + gap
+
+
+def _draw_thought_cloud(img: Image.Image, color: tuple[int, int, int, int]) -> None:
+    """Verarbeitung: Denkwolke (Wolke aus Kreisen + zwei kleine Blasen unten links)."""
+    w, h = img.size
+    s = min(w, h)
+    d = ImageDraw.Draw(img)
+
+    def circle(cx: float, cy: float, r: float) -> None:
+        d.ellipse([(cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s], fill=color)
+
+    # Wolkenkörper: flacher Sockel + drei Bögen oben
+    d.rounded_rectangle([0.20 * s, 0.38 * s, 0.86 * s, 0.62 * s], radius=0.12 * s, fill=color)
+    circle(0.36, 0.40, 0.14)
+    circle(0.55, 0.32, 0.17)
+    circle(0.72, 0.43, 0.13)
+    # Gedankenblasen
+    circle(0.25, 0.73, 0.065)
+    circle(0.14, 0.85, 0.04)
+
+
+def _render(draw, size: int, color=(0, 0, 0, 255), oversample: int = 8) -> Image.Image:
+    """Zeichnet in hoher Auflösung und verkleinert (glatte Kanten wie Systemsymbole)."""
+    big = Image.new("RGBA", (size * oversample, size * oversample), (0, 0, 0, 0))
+    draw(big, color)
+    return big.resize((size, size), Image.LANCZOS)
+
+
 def make_placeholder() -> None:
     size = 1024
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -95,6 +138,13 @@ def make_template() -> None:
         out = ASSETS / name
         img.save(out)
         print(f"Menüleisten-Template ({size}px): {out}")
+    # Zustände: Aufnahme (Pegelbalken) und Verarbeitung (Denkwolke).
+    for stem, draw in (("menubar_recording_template", _draw_waveform),
+                       ("menubar_thinking_template", _draw_thought_cloud)):
+        for suffix, size in (("", 22), ("@2x", 44)):
+            out = ASSETS / f"{stem}{suffix}.png"
+            _render(draw, size).save(out)
+            print(f"Menüleisten-Template ({size}px): {out}")
 
 
 def main() -> None:

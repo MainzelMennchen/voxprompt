@@ -32,10 +32,17 @@ from voxprompt.llm import LLMError, create_llm
 from voxprompt.modes import Mode, ProcessingPhase
 from voxprompt.server import LLMServerManager, build_command
 
-IDLE_TITLE = "🎙"
-REC_TITLE = "🔴"
-BUSY_TITLE = "💭"
-DL_TITLE = "⬇"  # mit Prozent während des Modell-Downloads
+# Menüleisten-Symbole: monochrome Template-Bilder (macOS färbt sie passend zur Leiste).
+# Drei Zustände: bereit (Mikrofon), Aufnahme (Pegelbalken), Verarbeitung (Denkwolke).
+# Erzeugt von scripts/gen_assets.py template.
+ICON_FILES: dict[str, str] = {
+    "idle": "menubar_template.png",
+    "recording": "menubar_recording_template.png",
+    "thinking": "menubar_thinking_template.png",
+}
+# Text-Fallback, falls die Bilddateien fehlen.
+FALLBACK_TITLES: dict[str, str] = {"idle": "🎙", "recording": "●", "thinking": "…"}
+DL_TITLE = "↓"  # mit Prozent während des Modell-Downloads (selten, nur beim ersten Start)
 
 DEFAULT_WHISPER_MODEL = "mlx-community/whisper-large-v3-mlx"
 DEFAULT_LANGUAGE = "de"
@@ -81,14 +88,14 @@ def _load_config() -> dict:
     return {}
 
 
-def _menubar_icon_path() -> str | None:
-    """Pfad zum Menüleisten-Template-Icon, falls vorhanden (sonst Emoji-Fallback)."""
+def _menubar_icon_path(name: str = ICON_FILES["idle"]) -> str | None:
+    """Pfad zu einem Menüleisten-Template-Icon, falls vorhanden (sonst Text-Fallback)."""
     candidates = []
     if (res := _resource_dir()) is not None:
-        candidates.append(res / "assets" / "menubar_template.png")
+        candidates.append(res / "assets" / name)
     candidates += [
-        Path.cwd() / "assets" / "menubar_template.png",
-        Path(__file__).resolve().parents[2] / "assets" / "menubar_template.png",
+        Path.cwd() / "assets" / name,
+        Path(__file__).resolve().parents[2] / "assets" / name,
     ]
     for path in candidates:
         if path.is_file():
@@ -102,9 +109,9 @@ class VoxPromptApp(rumps.App):
     def __init__(self) -> None:
         # Monochromes Template-Icon als Statusleisten-Icon; macOS passt es an
         # helle/dunkle Menüleiste an. Ohne Icon-Datei: Emoji-Fallback im Titel.
-        icon_path = _menubar_icon_path()
-        self._idle_title = "" if icon_path else IDLE_TITLE
-        self._icon_path = icon_path  # für dynamischen Wechsel in _refresh_ui
+        self._icons = {state: _menubar_icon_path(name) for state, name in ICON_FILES.items()}
+        icon_path = self._icons["idle"]
+        self._idle_title = "" if icon_path else FALLBACK_TITLES["idle"]
 
         # Eigener Quit-Eintrag (statt rumps-Default), damit vor dem Beenden der
         # LLM-Server gestoppt werden kann.
@@ -827,32 +834,19 @@ class VoxPromptApp(rumps.App):
     def _refresh_ui(self, _timer: "rumps.Timer") -> None:
         idle = not self._downloading and not self._recorder.is_recording and not self._processing
 
-        # Titel + Icon bestimmen — Emoji-Titel für alle Nicht-Idle-Zustände.
+        # Icon bestimmen: bereit (Mikrofon), Aufnahme (Pegelbalken), Verarbeitung
+        # (Denkwolke, für alle Phasen gleich). Nur der seltene Download zeigt Text.
         if self._downloading:
             desired = f"{DL_TITLE}{int(self._dl_progress * 100)}%"
             want_icon = None
-
-        elif self._recorder.is_recording:
-            # Recording: roter Punkt als Titel (Emoji), kein Icon.
-            desired = REC_TITLE
-            want_icon = None
-
-        elif self._processing:
-            # Processing: phasen-spezifisches Emoji als Titel.
-            phase_emoji = {
-                ProcessingPhase.TRANSCRIBING: "⏳",
-                ProcessingPhase.DECIDING: "🤔",
-                ProcessingPhase.CLEANING: "🧹",
-                ProcessingPhase.PROMPTING: "✏️",
-                ProcessingPhase.RAW_DONE: BUSY_TITLE,
-            }.get(self._processing_phase, BUSY_TITLE)
-            desired = phase_emoji
-            want_icon = None
-
         else:
-            # Idle-Zustand.
-            desired = self._idle_title  # "" wenn Icon da, sonst "🎙"
-            want_icon = self._icon_path
+            state = (
+                "recording" if self._recorder.is_recording
+                else "thinking" if self._processing
+                else "idle"
+            )
+            want_icon = self._icons[state]
+            desired = "" if want_icon else FALLBACK_TITLES[state]
 
         # UI aktualisieren wenn nötig.
         if self.title != desired or self.icon != want_icon:
