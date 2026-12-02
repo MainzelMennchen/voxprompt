@@ -16,31 +16,81 @@ primary_language = "de"
 # für die verteilbare App).
 llm_backend = "endpoint"
 # OpenAI-kompatibler Chat-Completions-Endpoint (nur für llm_backend="endpoint").
-# Aktuell: LM Studio.
-llm_endpoint = "http://127.0.0.1:1234/v1"
+# Aktuell: Unsloth Desktop (llama.cpp-Backend, GGUF). Derselbe Server, auf den auch
+# opencode zeigt (~/.config/opencode/opencode.json).
+llm_endpoint = "http://localhost:8888/v1"
 # Muss dem im Server geladenen Modellnamen entsprechen (siehe GET /v1/models).
-llm_model = "prompt-tuner-8b"
+llm_model = "unsloth/Qwen3.8-27B-GGUF"
+# Backend pro Modus (Default: llm_backend). Die beiden Modelle liegen in
+# verschiedenen Formaten vor und lassen sich nicht vom selben Server ausliefern:
+# das 27B ist GGUF (llama.cpp/Unsloth Desktop), der prompt-tuner ist ein
+# MLX-Finetune und wird deshalb direkt im Prozess geladen.
+# 2026-12-02: beide Modi auf das eigene Gemma-E4B-Finetune (MLX, 8-bit, in-process).
+# Zurück auf das 27B: beide *_backend = "endpoint", *_model = "unsloth/Qwen3.8-27B-GGUF",
+# system_prompts = "default", prompt_temperature = 1.0 wieder aktivieren.
+cleanup_backend = "inprocess"
+# Prompt läuft vorerst ebenfalls über den Server auf dem 27B — das Finetune ist
+# ausgesetzt, bis ein neues (dann als GGUF) vorliegt. Nebeneffekt: beide Modi
+# nutzen dasselbe geladene Modell, es gibt beim Moduswechsel keinen Reload mehr.
+prompt_backend = "inprocess"
 # Per-Modus Modell-Override (nur für endpoint-Backend). Wenn leer, wird das
 # globale llm_model genutzt. Modellname muss dem im LM Studio geladenen Modell
 # entsprechen (GET /v1/models).
-cleanup_model = "qwen3.5-9b-mtp"
-# Prompt-Modus = Prompt-Optimierer (eigenes QLoRA-Finetune). Achtung: LM Studio
-# fällt bei unbekanntem Namen stillschweigend auf das geladene Modell zurück —
-# die ID muss exakt der aus GET /v1/models entsprechen ("prompt-tuner-8b",
-# NICHT "erik/prompt-tuner-8b").
-prompt_model = "prompt-tuner-8b"
-# Request-Parameter für den Prompt-Modus — Werte aus dem Finetune-Training.
-prompt_temperature = 0.2
-prompt_max_tokens = 800
-prompt_timeout_seconds = 30
+cleanup_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v1-8bit"
+# Kein cleanup_reasoning_effort: Unsloth Desktop reicht
+# chat_template_kwargs.enable_thinking=false durch (siehe disable_thinking weiter
+# unten), und bei abgeschaltetem Thinking überspringt das Qwen-Template den
+# gesamten reasoning_effort-Block — der Parameter wäre wirkungslos.
+# Nur falls Thinking je wieder AN soll: "low" | "medium" | "xhigh".
+# Prompt-Modus = Prompt-Optimierer. Läuft vorerst auf dem Stock-27B über Unsloth
+# Desktop; das eigene Finetune ist ausgesetzt.
+#
+# Um wieder auf das Finetune zu wechseln: prompt_backend = "inprocess" und hier
+# den LOKALEN Pfad "/Users/erik/.lmstudio/models/erik/prompt-tuner-8b" eintragen —
+# NICHT "MainzelMennchen/prompt-tuner-8b". Das HF-Backup ist ein ÄLTERER Fuse und
+# verhält sich anders (Meta-Text „Optimiere den folgenden Prompt…" statt des
+# fertigen Prompts). Verglichen 2026-08-26, siehe CLAUDE.md.
+prompt_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v1-8bit"
+# System-Prompts: "default" (prompts/cleanup*.md, prompt_builder.md) oder "e4b" (die
+# Trainings-Prompts des E4B-Finetunes, byte-genau; Pflicht für dieses Modell). Die
+# Sprachwahl DE/EN bestimmt im Prompt-Modus die Sprache des erzeugten Prompts.
+system_prompts = "e4b"
+# Das E4B wurde mit dem Standard-Chat-Template trainiert (Gemma 4 setzt dabei den
+# <|think|>-Marker) und antwortet trotzdem direkt. Damit die App exakt das Format aus
+# Training und Eval schickt, hier KEIN enable_thinking=false (gilt nur in-process;
+# disable_thinking weiter unten bleibt für das endpoint-Backend wirksam).
+inprocess_disable_thinking = false
+# Request-Parameter für den Prompt-Modus. temperature = 1.0 ist der Wert, den das
+# Modell selbst empfiehlt: die GGUF-Metadaten führen general.sampling.temp = 1.0
+# (dazu top_p 0.95, top_k 20), und Unsloth Desktop hat für dieses Modell ebenfalls
+# 1.0 hinterlegt. Die vorherigen 0.2 stammten aus dem prompt-tuner-Training und
+# galten für das Finetune, nicht für das Stock-27B.
+# E4B: greedy (keine temperature), so wurde es auch ausgewertet. Für das 27B: 1.0
+# prompt_temperature = 1.0
+# Kein prompt_max_tokens: es gilt das globale max_tokens weiter unten.
+# Kein prompt_reasoning_effort: es gilt die Denktiefe, die in Unsloth Desktop am
+# Modell eingestellt ist (dort "medium", vgl. der Modellname in opencode.json).
+# Höher als die 30 aus dem Training: der erste Request nach dem Serverstart lädt
+# das 29-GB-Modell.
+prompt_timeout_seconds = 90
 # Optionaler API-Key (für lokale Server meist leer). Leerstring = kein Key.
+# ACHTUNG: Diese Datei liegt in einem ÖFFENTLICHEN GitHub-Repo — hier NIE ein
+# echtes Geheimnis eintragen. Unsloth Desktop verlangt einen Key (ohne -> HTTP 401);
+# der steht deshalb in api_key_file außerhalb des Repos.
 api_key = ""
+# Pfad zu einer Datei, die den API-Key enthält (hat Vorrang vor api_key).
+# Bewusst eine Datei statt einer Umgebungsvariable: die per SMAppService als
+# Login-Item gestartete Menüleisten-App erbt die Shell-Umgebung nicht.
+api_key_file = "~/.config/voxprompt/unsloth.key"
 # Timeout für LLM-Anfragen in Sekunden.
 timeout_seconds = 120
 # Max. Tokens der Antwort. Bei Reasoning-Modellen großzügig wählen.
 max_tokens = 2000
-# Thinking/Reasoning abschalten (Qwen3.x denken sonst das ganze Token-Budget weg
-# und liefern leeren Text). Sendet chat_template_kwargs.enable_thinking=false.
+# Thinking/Reasoning abschalten. Sendet chat_template_kwargs.enable_thinking=false.
+# ⚠️ TRAGENDE EINSTELLUNG bei Unsloth Desktop — das reicht das Flag im Gegensatz zu
+# LM Studio wirklich ans Chat-Template durch. Gemessen am 27B mit dem Bereinigen-
+# Prompt: mit dem Flag 18–19 Tokens in 1,0–1,4 s, ohne 336–537 Tokens in 14–29 s.
+# Auf false zu setzen macht das Diktieren also rund zehnmal langsamer.
 disable_thinking = true
 # LLM-Server automatisch mit der App starten/stoppen. AUS: LM Studio hostet den
 # Server selbst, voxprompt soll ihn nicht starten/beenden.
@@ -52,8 +102,20 @@ server_command = ["/Users/erik/.local/bin/mlx_lm.server", "--host", "{host}", "-
 server_startup_timeout = 30
 
 [modes]
-# Standardmodus beim Start: "raw" | "cleanup" | "prompt"
-default_mode = "cleanup"
+# Standardmodus beim Start: "auto" | "raw" | "cleanup" | "prompt"
+# auto: Laya entscheidet pro Diktat zwischen Bereinigt und Prompt (siehe [laya]).
+default_mode = "auto"
+
+[laya]
+# Eigener Laya-Klassifikator (voxprompt-laya-data), nach MLX exportiert mit
+# scripts/convert_mlx.py. Fehlt das Verzeichnis, wird im Auto-Modus nur bereinigt.
+model_dir = "/Users/erik/dev/voxprompt-laya-data/models/voxprompt_laya_mlx"
+# Ab dieser Wahrscheinlichkeit gilt ein Diktat als Prompt. 0.5 = wie im Test
+# (95 % richtig; 4 von 181 Nicht-Prompts fälschlich als Prompt). Höher = vorsichtiger.
+threshold = 0.5
+# "cpu" (Standard, exakt wie das Original, ~60 ms) oder "gpu" (schneller, aber auf
+# dem M5 rechnet die GPU fp32 ungenauer -> Abweichungen bis 0,04 in der Wahrscheinlichkeit).
+device = "cpu"
 
 [hotkeys]
 # Push-to-Talk: eine einzelne dedizierte Taste (kein Akkord -> robuster).
@@ -62,7 +124,8 @@ push_to_talk = "<alt_r>"
 # Verhalten der Push-to-Talk-Taste: "hold" (halten/loslassen) oder "toggle"
 # (einmal drücken startet, nochmal drücken stoppt — Fallback, falls Hold flakey).
 push_to_talk_mode = "hold"
-# Direkt-in-Modus-aufnehmen Hotkeys (Schritt 6).
+# Direkt-in-Modus-aufnehmen Hotkeys (Schritt 6). ⌘⇧4/5 sind macOS-Screenshots.
+mode_auto = "<cmd>+<shift>+0"
 mode_raw = "<cmd>+<shift>+1"
 mode_cleanup = "<cmd>+<shift>+2"
 mode_prompt = "<cmd>+<shift>+3"
@@ -76,6 +139,11 @@ lang_en = "<ctrl>+<alt>+e"
 # wird die Aufnahme als leer verworfen.
 vad_aggressiveness = 2
 min_speech_ms = 200
+# Notbremse: Aufnahmen, die länger als N Sekunden laufen, werden automatisch
+# beendet und verarbeitet. Greift, wenn das Loslassen-Event verloren geht (macOS
+# hatte den Event-Tap deaktiviert, andere App hat die Taste geschluckt) — sonst
+# bliebe das rote Icon stehen und nichts würde verarbeitet. 0 = aus.
+max_recording_seconds = 120
 
 [output]
 # Wenn true: Ergebnis zusätzlich per simuliertem Cmd+V einfügen (Schritt 7).
@@ -103,4 +171,9 @@ check_interval_hours = 24
 # "final" bleibt null und ist für manuell korrigierte Endfassungen reserviert.
 training_log = "~/voxprompt_data/log.jsonl"
 training_log_model = "prompt-tuner-8b-v2"
-training_source_model = "prompt-tuner-8b"
+# Muss exakt prompt_model entsprechen, sonst greift das Logging-Gate nicht.
+# Steht bewusst weiter auf dem Finetune, obwohl der Prompt-Modus gerade auf dem
+# 27B läuft: dadurch wird JETZT nichts geloggt (27B-Ausgaben würden die
+# Trainingsdaten verunreinigen) und das Logging schaltet sich von selbst wieder
+# ein, sobald prompt_model auf das Finetune zurückgestellt wird.
+training_source_model = "/Users/erik/.lmstudio/models/erik/prompt-tuner-8b"

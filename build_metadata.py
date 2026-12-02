@@ -30,6 +30,12 @@ INFO_PLIST = {
     "CFBundleShortVersionString": VERSION,
     "CFBundleVersion": VERSION,
     "NSMicrophoneUsageDescription": MIC_USAGE,
+    # Auto-Modus: URL des aktiven Browser-Tabs (Claude/ChatGPT/Gmail) per AppleScript,
+    # damit Laya die Ziel-App kennt. Ohne Erlaubnis gilt „Browser (allgemein)“.
+    "NSAppleEventsUsageDescription": (
+        "VoxPrompt liest die Adresse des aktiven Browser-Tabs, um im Auto-Modus zu "
+        "erkennen, ob du in einen KI-Chat diktierst. Es wird nichts gespeichert oder gesendet."
+    ),
     # Reine Menüleisten-App: kein Dock-Icon, kein App-Name in der Menüleiste.
     "LSUIElement": True,
     # SMAppService (Login-Item, Schritt 5) braucht Ventura+.

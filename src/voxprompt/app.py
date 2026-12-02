@@ -14,7 +14,9 @@ einem Gedanken-Dump einen Prompt, beantwortet ihn aber nicht (siehe prompt_build
 from __future__ import annotations
 
 import atexit
+import contextlib
 import os
+import queue
 import signal
 import threading
 import time
@@ -24,7 +26,7 @@ from pathlib import Path
 
 import rumps
 
-from voxprompt import __version__, audio, datalog, login_item, models, modes, output, transcribe, updates
+from voxprompt import __version__, audio, context, datalog, login_item, models, modes, output, transcribe, updates
 from voxprompt.audio import Recorder
 from voxprompt.hotkeys import HotkeyListener
 from voxprompt.llm import LLMError, create_llm
@@ -39,6 +41,11 @@ DL_TITLE = "⬇"  # mit Prozent während des Modell-Downloads
 DEFAULT_WHISPER_MODEL = "mlx-community/whisper-large-v3-mlx"
 DEFAULT_LANGUAGE = "de"
 
+# Notbremse gegen hängende Aufnahmen: geht das 'release'-Event verloren (macOS hat
+# den Event-Tap deaktiviert, Tastendruck von einer anderen App geschluckt), liefe die
+# Aufnahme sonst unbegrenzt weiter — rotes Icon, nichts wird verarbeitet.
+DEFAULT_MAX_RECORDING_SECONDS = 120.0
+
 # Menü-Beschriftung + Reihenfolge der Sprachen.
 LANGUAGE_LABELS: dict[str, str] = {"de": "DE", "en": "EN"}
 # Config-Schlüssel für die Direkt-Hotkeys je Sprache.
@@ -46,12 +53,14 @@ LANGUAGE_HOTKEY_KEYS = ("lang_de", "lang_en")
 
 # Menü-Beschriftung + Reihenfolge der Modi.
 MODE_LABELS: dict[Mode, str] = {
+    Mode.AUTO: "Auto",
     Mode.RAW: "Roh",
     Mode.CLEANUP: "Bereinigt",
     Mode.PROMPT: "Prompt",
 }
 # Config-Schlüssel für die Direkt-Hotkeys je Modus.
 MODE_HOTKEY_KEYS: dict[Mode, str] = {
+    Mode.AUTO: "mode_auto",
     Mode.RAW: "mode_raw",
     Mode.CLEANUP: "mode_cleanup",
     Mode.PROMPT: "mode_prompt",
@@ -127,12 +136,31 @@ class VoxPromptApp(rumps.App):
         self._language = transcription.get("primary_language", DEFAULT_LANGUAGE)
         self._vad_aggressiveness = audio_cfg.get("vad_aggressiveness", 2)
         self._min_speech_ms = audio_cfg.get("min_speech_ms", 200)
+        self._max_recording_seconds = float(
+            audio_cfg.get("max_recording_seconds", DEFAULT_MAX_RECORDING_SECONDS)
+        )
         self._auto_paste = bool(output_cfg.get("auto_paste", False))
 
         # Nachbearbeitung: LLM-Backend (endpoint|inprocess) + aktiver Modus.
         self._llm = create_llm(config)
 
-        # Per-Modus Modell-Override aus Config (nur endpoint-Backend nutzt das).
+        # Backend pro Modus. Default ist das globale llm_backend; einzelne Modi
+        # können abweichen, weil die Modelle in verschiedenen Formaten vorliegen:
+        # Bereinigen läuft als GGUF über Unsloth Desktop (HTTP), der prompt-tuner
+        # existiert nur als MLX und wird deshalb in-process geladen.
+        # Backends werden geteilt, wenn zwei Modi dasselbe benutzen — sonst hielte
+        # man dasselbe Modell doppelt im Speicher.
+        _default_backend = llm_cfg.get("llm_backend", "endpoint")
+        self._mode_llms: dict[Mode, object] = {}
+        _by_backend: dict[str, object] = {_default_backend: self._llm}
+        for mode, key in ((Mode.CLEANUP, "cleanup_backend"), (Mode.PROMPT, "prompt_backend")):
+            backend = llm_cfg.get(key) or _default_backend
+            if backend not in _by_backend:
+                _by_backend[backend] = create_llm(config, backend=backend)
+            self._mode_llms[mode] = _by_backend[backend]
+        self._llm_backends = list(_by_backend.values())  # für sauberes Schließen
+
+        # Per-Modus Modell-Override aus Config.
         _default_model = llm_cfg.get("llm_model", "")
         self._mode_models: dict[Mode, str | None] = {
             Mode.CLEANUP: (llm_cfg.get("cleanup_model") or _default_model) or None,
@@ -140,15 +168,40 @@ class VoxPromptApp(rumps.App):
             Mode.RAW: None,
         }
 
+        # Satz der System-Prompts: "default" (prompts/cleanup*.md, prompt_builder.md)
+        # oder "e4b" (Trainings-Prompts des Gemma-E4B-Finetunes, siehe modes.py).
+        self._prompt_set = llm_cfg.get("system_prompts", "default")
+        if self._prompt_set not in modes.PROMPT_SETS:
+            print(
+                f"[voxprompt] Unbekanntes system_prompts={self._prompt_set!r}, nutze 'default'",
+                flush=True,
+            )
+            self._prompt_set = "default"
+
         # Per-Modus Request-Parameter: der Prompt-Modus (prompt-tuner-8b) läuft mit
         # den Werten aus dem Finetune-Training (temperature 0.2, knappes Budget).
-        self._mode_request_overrides: dict[Mode, dict] = {
-            Mode.PROMPT: {
-                "temperature": llm_cfg.get("prompt_temperature", 0.2),
-                "max_tokens": llm_cfg.get("prompt_max_tokens", 800),
-                "timeout": llm_cfg.get("prompt_timeout_seconds", 30),
-            },
-        }
+        # Der Bereinigen-Modus läuft auf einem Stock-Thinking-Modell — dort begrenzt
+        # reasoning_effort die Denkzeit (siehe LLMClient.complete).
+        # Nur tatsächlich gesetzte Schlüssel werden mitgeschickt: fehlt ein Feld in
+        # der Config, soll der Server-Default gelten (bzw. der Konstruktor-Default
+        # des Clients), nicht ein hier hartkodierter Wert.
+        self._mode_request_overrides: dict[Mode, dict] = {}
+        for mode, mapping in (
+            (Mode.CLEANUP, {"reasoning_effort": "cleanup_reasoning_effort"}),
+            (Mode.PROMPT, {
+                "temperature": "prompt_temperature",
+                "max_tokens": "prompt_max_tokens",
+                "timeout": "prompt_timeout_seconds",
+                "reasoning_effort": "prompt_reasoning_effort",
+            }),
+        ):
+            overrides = {
+                param: value
+                for param, key in mapping.items()
+                if (value := llm_cfg.get(key)) not in (None, "")
+            }
+            if overrides:
+                self._mode_request_overrides[mode] = overrides
 
         # Trainingsdaten-Logging: erfolgreiche Prompt-Modus-Paare für das nächste
         # Finetune (siehe datalog.py). Geloggt wird NUR, wenn das Prompt-Modus-Modell
@@ -172,6 +225,19 @@ class VoxPromptApp(rumps.App):
         self._last_update_check = time.monotonic()
 
         self._mode = self._parse_mode(config.get("modes", {}).get("default_mode", "cleanup"))
+
+        # Auto-Modus: Laya (MLX) entscheidet pro Diktat zwischen Bereinigt und Prompt.
+        # Geladen wird erst bei Bedarf (bzw. vorab im Hintergrund, wenn Auto aktiv ist).
+        laya_cfg = config.get("laya", {})
+        self._laya_dir = os.path.expanduser(laya_cfg.get("model_dir", ""))
+        self._laya_threshold = float(laya_cfg.get("threshold", 0.5))
+        self._laya_device = laya_cfg.get("device", "cpu")
+        self._laya = None
+        self._laya_error: str | None = None
+        self._laya_lock = threading.Lock()
+        # Vordergrund-App beim Aufnahmestart (Ziel des Diktats, Signal für Laya).
+        self._recording_app: context.FrontApp | None = None
+
         # Whisper-Loader cachen, damit das Modell über Aufrufe im Speicher bleibt.
         models.install_session_caches()
         self._missing_models = models.missing_models(config)
@@ -236,14 +302,22 @@ class VoxPromptApp(rumps.App):
         })
 
         self._recorder = Recorder()
-        self._processing = False
+        # Zähler statt Flag: bei zwei kurz aufeinanderfolgenden Diktaten würde der
+        # zuerst fertige Worker sonst das Icon auf "idle" zurücksetzen, obwohl der
+        # zweite noch läuft.
+        self._processing_count = 0
+        self._processing_lock = threading.Lock()
         self._processing_phase: ProcessingPhase | None = None  # Phase der Nachbearbeitungspipeline
+        # Notifications sind Cocoa-Aufrufe: aus Worker-Threads einreihen und vom
+        # Timer auf dem Main-Thread zustellen.
+        self._notifications: queue.SimpleQueue = queue.SimpleQueue()
         self._listener = HotkeyListener(
             push_to_talk=hotkeys.get("push_to_talk", "<alt_r>"),
             on_press=self._start_recording,
             on_release=self._stop_recording,
             mode=hotkeys.get("push_to_talk_mode", "hold"),
             combos=combos,
+            on_tap_recovered=self._on_tap_recovered,
         )
 
         # Icon-/Menü-Status main-thread-sicher aktualisieren: die Hotkey-Callbacks
@@ -272,6 +346,9 @@ class VoxPromptApp(rumps.App):
         # Update-Check im Hintergrund (blockiert den Start nicht).
         if self._update_repo and self._check_updates_on_start:
             self._start_update_check(notify_if_current=False)
+        # Laya vorladen, damit das erste Auto-Diktat nicht auf das Laden wartet.
+        if self._mode == Mode.AUTO:
+            threading.Thread(target=self._get_laya, daemon=True).start()
         self._register_exit_hooks()
         super().run()
 
@@ -351,6 +428,13 @@ class VoxPromptApp(rumps.App):
             self._listener.stop()
         except Exception:
             pass
+        # Backends schließen — beim In-Process-Backend gibt das die Metal-Buffer
+        # des geladenen Modells frei.
+        for backend in getattr(self, "_llm_backends", []):
+            try:
+                backend.close()
+            except Exception as exc:
+                print(f"[voxprompt] Backend-Close fehlgeschlagen: {exc}", flush=True)
         if self._server is not None:
             try:
                 if self._server.owned:
@@ -373,7 +457,49 @@ class VoxPromptApp(rumps.App):
         self._mode = mode
         print(f"[voxprompt] Modus: {mode.value}", flush=True)
         self._notify("Modus", MODE_LABELS[mode])
+        if mode == Mode.AUTO and self._laya is None:
+            threading.Thread(target=self._get_laya, daemon=True).start()
         # Häkchen wird vom Timer (Main-Thread) synchronisiert.
+
+    # --- Auto-Modus (Laya) ---
+
+    def _get_laya(self):
+        """Lädt Laya einmalig (thread-sicher). None, wenn es nicht verfügbar ist."""
+        with self._laya_lock:
+            if self._laya is not None or self._laya_error is not None:
+                return self._laya
+            if not self._laya_dir:
+                self._laya_error = "kein [laya] model_dir in config.toml"
+            else:
+                try:
+                    from voxprompt.laya import Laya
+
+                    t0 = time.monotonic()
+                    self._laya = Laya(self._laya_dir, device=self._laya_device)
+                    print(f"[voxprompt] Laya geladen ({time.monotonic() - t0:.1f}s)", flush=True)
+                except Exception as exc:
+                    self._laya_error = str(exc)
+            if self._laya_error:
+                print(f"[voxprompt] Laya nicht verfügbar: {self._laya_error}", flush=True)
+                self._notify("Auto-Modus: Laya nicht verfügbar", "Diktate werden nur bereinigt.")
+            return self._laya
+
+    def _decide_mode(self, text: str, language: str, app: "context.FrontApp | None") -> tuple[Mode, str]:
+        """Auto-Modus: Laya entscheidet zwischen Bereinigt und Prompt.
+
+        Rückgabe: (Modus, kurze Begründung fürs Log). Ohne Laya -> Bereinigt (die
+        harmlose Wahl: ein bereinigter Text ist nie falsch, ein ungewollter Prompt schon).
+        """
+        laya = self._get_laya()
+        if laya is None:
+            return Mode.CLEANUP, "Laya nicht verfügbar"
+        app_name = context.laya_app_name(app)
+        lang = context.detect_language(text, fallback=language)
+        p = laya.p_prompt(app_name, lang, text)
+        mode = Mode.PROMPT if p >= self._laya_threshold else Mode.CLEANUP
+        front = f"{app.name} ({app.bundle_id})" if app else "?"
+        reason = f"p_prompt={p:.3f}, app={app_name!r} [{front}], sprache={lang}"
+        return mode, reason
 
     def _sync_mode_menu(self) -> None:
         for mode, item in self._mode_items.items():
@@ -431,7 +557,22 @@ class VoxPromptApp(rumps.App):
         finally:
             self._sync_login_item()
 
-    # --- Pipeline-Callbacks (laufen im pynput-Listener-Thread) ---
+    # --- Prozess-Zähler (mehrere Diktate können sich überlappen) ---
+
+    def _begin_processing(self) -> None:
+        with self._processing_lock:
+            self._processing_count += 1
+
+    def _end_processing(self) -> None:
+        with self._processing_lock:
+            self._processing_count = max(0, self._processing_count - 1)
+
+    @property
+    def _processing(self) -> bool:
+        with self._processing_lock:
+            return self._processing_count > 0
+
+    # --- Pipeline-Callbacks (laufen auf dem Hotkey-Worker-Thread) ---
 
     def _start_recording(self) -> None:
         if not self._models_ready:
@@ -439,6 +580,8 @@ class VoxPromptApp(rumps.App):
             print(f"[voxprompt] {msg} — Aufnahme verschoben", flush=True)
             self._notify("Noch nicht bereit", msg)
             return
+        # Ziel-App merken, solange sie noch vorne ist (nur für den Auto-Modus).
+        self._recording_app = context.frontmost_app() if self._mode == Mode.AUTO else None
         try:
             self._recorder.start()
             print("[voxprompt] Aufnahme läuft …", flush=True)
@@ -447,33 +590,71 @@ class VoxPromptApp(rumps.App):
             print(f"[voxprompt] Aufnahme-Start fehlgeschlagen: {exc}", flush=True)
 
     def _stop_recording(self) -> None:
-        self._processing = True  # Sofort UI auf Processing schalten (kein Idle-Flash)
+        self._begin_processing()  # Sofort UI auf Processing schalten (kein Idle-Flash)
         try:
             wav_path = self._recorder.stop()
         except Exception as exc:
-            self._processing = False  # Fehler → zurück zu Idle
+            self._end_processing()  # Fehler → zurück zu Idle
             self._notify("Aufnahme-Fehler", str(exc))
             print(f"[voxprompt] Aufnahme-Stop fehlgeschlagen: {exc}", flush=True)
             return
         if not wav_path:
-            self._processing = False  # Leere Aufnahme → zurück zu Idle
+            self._end_processing()  # Leere Aufnahme → zurück zu Idle
             print("[voxprompt] keine Aufnahme (leer/kein Audio)", flush=True)
             return
         print(
             f"[voxprompt] WAV: {wav_path} ({self._recorder.last_duration:.1f}s)",
             flush=True,
         )
-        # Transkription ist langsam -> in eigenem Thread, damit der Listener
-        # responsiv bleibt und das Icon "verarbeitet" anzeigen kann.
-        self._processing = True
-        threading.Thread(target=self._process, args=(wav_path,), daemon=True).start()
+        # Modus und Sprache jetzt festhalten: schaltet der Nutzer während der
+        # Verarbeitung um, soll dieses Diktat trotzdem so fertig werden, wie es
+        # aufgenommen wurde (sonst liefe es plötzlich gegen ein anderes Modell).
+        mode, language, target_app = self._mode, self._language, self._recording_app
+        # Transkription ist langsam -> in eigenem Thread, damit der Hotkey-Worker
+        # frei bleibt und das Icon "verarbeitet" anzeigen kann.
+        threading.Thread(
+            target=self._process, args=(wav_path, mode, language, target_app), daemon=True
+        ).start()
 
-    def _process(self, wav_path: str) -> None:
+    def _on_tap_recovered(self) -> None:
+        """Der Event-Tap wurde reaktiviert — evtl. hängende Aufnahme aufräumen.
+
+        Beim Timeout gehen Tastenevents verloren; fehlt das 'release', läuft die
+        Aufnahme weiter. Sie wird hier normal beendet und verarbeitet, statt sie
+        zu verwerfen — das Gesagte ist ja aufgezeichnet.
+        """
+        self._notify("Hotkey wiederhergestellt", "macOS hatte die Tastenerkennung deaktiviert.")
+        if self._recorder.is_recording:
+            print("[voxprompt] hängende Aufnahme nach Tap-Timeout — beende sie", flush=True)
+            self._stop_recording()
+
+    def _check_stuck_recording(self) -> None:
+        """Beendet eine Aufnahme, die die Maximaldauer überschreitet (Notbremse)."""
+        if self._max_recording_seconds <= 0:
+            return
+        if self._recorder.recording_seconds <= self._max_recording_seconds:
+            return
+        print(
+            f"[voxprompt] Aufnahme länger als {self._max_recording_seconds:.0f}s — "
+            "beende sie (verlorenes Loslassen?)",
+            flush=True,
+        )
+        self._notify(
+            "Aufnahme automatisch beendet",
+            f"Maximaldauer ({self._max_recording_seconds:.0f}s) erreicht.",
+        )
+        # Nicht auf dem UI-Timer blockieren: stop() schreibt die WAV-Datei.
+        threading.Thread(target=self._stop_recording, daemon=True).start()
+
+    def _process(
+        self, wav_path: str, mode: Mode, language: str, target_app: "context.FrontApp | None" = None
+    ) -> None:
         """Pipeline: VAD -> Transkription -> Halluzinations-Guard -> Modus -> Ausgabe.
 
         Jede Stufe fängt ihre Fehler ab und meldet sie als Notification, statt die
         App abstürzen zu lassen. Die aktuelle Phase wird in _processing_phase gesetzt,
         damit _refresh_ui() phasen-spezifische Emoji-Titel anzeigen kann.
+        `mode`/`language` sind beim Aufnahmestopp festgehalten worden.
         """
         try:
             # 1. VAD: stille/leere Aufnahme gar nicht erst transkribieren.
@@ -489,7 +670,7 @@ class VoxPromptApp(rumps.App):
             try:
                 print("[voxprompt] transkribiere …", flush=True)
                 raw = transcribe.transcribe(
-                    wav_path, model=self._whisper_model, language=self._language
+                    wav_path, model=self._whisper_model, language=language
                 )
             except Exception as exc:
                 print(f"[voxprompt] Transkription fehlgeschlagen: {exc}", flush=True)
@@ -502,25 +683,37 @@ class VoxPromptApp(rumps.App):
                 self._notify("Verworfen", "Unsicheres oder leeres Transkript verworfen.")
                 return
 
+            # 3b. Auto-Modus: Laya wählt Bereinigt oder Prompt (Ziel-App + Sprache + Text).
+            auto_label = ""
+            if mode == Mode.AUTO:
+                self._processing_phase = ProcessingPhase.DECIDING
+                try:
+                    mode, reason = self._decide_mode(raw, language, target_app)
+                except Exception as exc:
+                    mode, reason = Mode.CLEANUP, f"Fehler: {exc}"
+                print(f"[voxprompt] Auto -> {mode.value} ({reason})", flush=True)
+                auto_label = f" (Auto: {MODE_LABELS[mode]})"
+
             # 4. Nachbearbeitung im aktiven Modus; LLM-Fehler -> Rohtext-Fallback.
             self._processing_phase = {
                 Mode.RAW: ProcessingPhase.RAW_DONE,
                 Mode.CLEANUP: ProcessingPhase.CLEANING,
                 Mode.PROMPT: ProcessingPhase.PROMPTING,
-            }[self._mode]
+            }[mode]
             try:
-                model_for_mode = self._mode_models.get(self._mode)
+                model_for_mode = self._mode_models.get(mode)
                 final = modes.process(
-                    self._mode,
+                    mode,
                     raw,
-                    self._llm,
-                    language=self._language,
+                    self._mode_llms.get(mode, self._llm),
+                    language=language,
                     model_override=model_for_mode,
-                    request_overrides=self._mode_request_overrides.get(self._mode),
+                    request_overrides=self._mode_request_overrides.get(mode),
+                    prompt_set=self._prompt_set,
                 )
-                title = "Text bereit – einfügen mit ⌘V"
+                title = f"Text bereit{auto_label} – einfügen mit ⌘V"
                 if (
-                    self._mode == Mode.PROMPT
+                    mode == Mode.PROMPT
                     and self._training_source_model
                     and model_for_mode == self._training_source_model
                 ):
@@ -533,22 +726,25 @@ class VoxPromptApp(rumps.App):
                 print(f"[voxprompt] LLM-Fehler, nutze Rohtext: {exc}", flush=True)
                 self._notify("LLM nicht verfügbar – Rohtext kopiert", str(exc))
                 final = raw
-                title = "Rohtext bereit – einfügen mit ⌘V"
+                title = f"Rohtext bereit{auto_label} – einfügen mit ⌘V"
             except Exception as exc:
                 print(f"[voxprompt] Nachbearbeitung fehlgeschlagen: {exc}", flush=True)
                 self._notify("Nachbearbeitung fehlgeschlagen", str(exc))
                 return
 
             # 5. Ausgabe.
-            self._deliver(final, title)
+            self._deliver(final, title, mode)
         finally:
             self._processing_phase = None
-            self._processing = False
+            self._end_processing()
+            # Temporäre WAV wegräumen — sonst sammeln sie sich unbegrenzt in TMPDIR an.
+            with contextlib.suppress(OSError):
+                os.unlink(wav_path)
 
-    def _deliver(self, text: str, title: str) -> None:
+    def _deliver(self, text: str, title: str, mode: Mode) -> None:
         """Text in die Zwischenablage; optional Auto-Paste; Notification."""
         output.to_clipboard(text)
-        print(f"[voxprompt] Ergebnis ({self._mode.value}) in Zwischenablage: {text}", flush=True)
+        print(f"[voxprompt] Ergebnis ({mode.value}) in Zwischenablage: {text}", flush=True)
         if self._auto_paste:
             try:
                 output.paste()
@@ -635,6 +831,7 @@ class VoxPromptApp(rumps.App):
             # Processing: phasen-spezifisches Emoji als Titel.
             phase_emoji = {
                 ProcessingPhase.TRANSCRIBING: "⏳",
+                ProcessingPhase.DECIDING: "🤔",
                 ProcessingPhase.CLEANING: "🧹",
                 ProcessingPhase.PROMPTING: "✏️",
                 ProcessingPhase.RAW_DONE: BUSY_TITLE,
@@ -655,17 +852,34 @@ class VoxPromptApp(rumps.App):
         self._sync_mode_menu()
         self._sync_language_menu()
         self._sync_update_item()
+        self._drain_notifications()
+        self._check_stuck_recording()
         # Login-Item-Status seltener prüfen (SMAppService-Aufruf), ~alle 2.4 s.
         self._tick = getattr(self, "_tick", 0) + 1
         if self._tick % 12 == 0:
             self._sync_login_item()
 
     def _notify(self, title: str, message: str) -> None:
-        """Menüleisten-Notification; fällt im Dev-Betrieb (ohne App-Bundle) auf Konsole zurück."""
-        try:
-            rumps.notification("voxprompt", title, message)
-        except Exception:
-            print(f"[voxprompt] ({title}) {message}", flush=True)
+        """Reiht eine Menüleisten-Notification ein (zugestellt auf dem Main-Thread).
+
+        rumps.notification ist ein Cocoa-Aufruf und wird aus Hotkey- und
+        Pipeline-Threads gerufen — direkt von dort aufgerufen kann er blockieren
+        oder abstürzen. Der 0.2-s-Timer stellt sie auf dem Main-Thread zu.
+        """
+        self._notifications.put((title, message))
+
+    def _drain_notifications(self) -> None:
+        """Stellt eingereihte Notifications zu (läuft auf dem Main-Thread)."""
+        while True:
+            try:
+                title, message = self._notifications.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                rumps.notification("voxprompt", title, message)
+            except Exception:
+                # Dev-Betrieb ohne App-Bundle: Notifications sind dort nicht möglich.
+                print(f"[voxprompt] ({title}) {message}", flush=True)
 
 
 def main() -> None:

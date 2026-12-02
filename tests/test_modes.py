@@ -131,3 +131,36 @@ def test_raw_ignoriert_language_parameter() -> None:
     result = process(Mode.RAW, "rohtext", llm, language="en")
     assert result == "rohtext"
     assert llm.calls == []
+
+
+# --- Prompt-Satz "e4b" (Gemma-E4B-Finetune) -------------------------------------
+# Die Texte müssen byte-genau den Trainings-Prompts entsprechen
+# (voxprompt-e4b-data/prompts/e4b_*.txt). Geprüft wird hier die Auswahl.
+
+
+def test_e4b_cleanup_nutzt_einen_prompt_fuer_beide_sprachen() -> None:
+    llm = FakeLLM("ok")
+    process(Mode.CLEANUP, "ähm hallo", llm, language="de", prompt_set="e4b")
+    process(Mode.CLEANUP, "um hello", llm, language="en", prompt_set="e4b")
+    assert llm.calls[0][0] == llm.calls[1][0] == load_prompt("e4b_clean")
+    assert llm.calls[0][0].startswith("Du bereinigst ein Diktat aus VoxPrompt.")
+
+
+def test_e4b_prompt_modus_folgt_der_sprachwahl() -> None:
+    llm = FakeLLM("ok")
+    process(Mode.PROMPT, "mach mir einen plan", llm, language="de", prompt_set="e4b")
+    process(Mode.PROMPT, "mach mir einen plan", llm, language="en", prompt_set="e4b")
+    assert "Schreibe den Prompt auf Deutsch." in llm.calls[0][0]
+    assert "Schreibe den Prompt auf Englisch." in llm.calls[1][0]
+
+
+def test_e4b_unbekannte_sprache_faellt_auf_deutsch_zurueck() -> None:
+    llm = FakeLLM("ok")
+    process(Mode.PROMPT, "x", llm, language="fr", prompt_set="e4b")
+    assert llm.calls[0][0] == load_prompt("e4b_prompt_de")
+
+
+def test_default_prompt_satz_bleibt_unveraendert() -> None:
+    llm = FakeLLM("ok")
+    process(Mode.CLEANUP, "x", llm, language="en")
+    assert llm.calls[0][0] == load_prompt("cleanup_en")

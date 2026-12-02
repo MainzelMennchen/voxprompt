@@ -12,6 +12,7 @@ Verzeichnisstruktur erhalten bleibt (das tut ein packages-Copy).
 Build:  uv run python setup.py py2app   (siehe scripts/build_app.sh)
 """
 
+import os
 import sys
 
 from setuptools import setup
@@ -49,8 +50,13 @@ class Py2AppCommand(_py2app):
 APP = ["app_launcher.py"]
 
 # In Resources: In-Process-config (kein Server) + Menüleisten-Template-Icon.
+# Standard ist die Verteil-Config; für einen eigenen Build mit lokalen Modellpfaden
+# VOXPROMPT_BUNDLE_CONFIG=config.toml setzen (die Datei muss config.toml heißen).
+BUNDLE_CONFIG = os.environ.get("VOXPROMPT_BUNDLE_CONFIG", "packaging/config.toml")
+if os.path.basename(BUNDLE_CONFIG) != "config.toml" or not os.path.isfile(BUNDLE_CONFIG):
+    raise SystemExit(f"VOXPROMPT_BUNDLE_CONFIG ungültig: {BUNDLE_CONFIG}")
 DATA_FILES = [
-    ("", ["packaging/config.toml"]),
+    ("", [BUNDLE_CONFIG]),
     ("assets", ["assets/menubar_template.png", "assets/menubar_template@2x.png"]),
 ]
 

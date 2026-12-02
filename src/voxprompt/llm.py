@@ -14,12 +14,40 @@ from __future__ import annotations
 
 import gc
 import re
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 import httpx
 
 # Inline-Thinking-Block (manche Modelle schreiben <think>…</think> in content).
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def resolve_api_key(llm_config: dict) -> str:
+    """Ermittelt den API-Key: bevorzugt aus `api_key_file`, sonst aus `api_key`.
+
+    `config.toml` liegt in einem ÖFFENTLICHEN Repo — ein Key gehört da nicht hinein.
+    `api_key_file` zeigt daher auf eine Datei außerhalb des Repos (z. B.
+    `~/.config/voxprompt/unsloth.key`). Bewusst eine Datei und keine
+    Umgebungsvariable: die als Login-Item über SMAppService gestartete Menüleisten-App
+    erbt die Shell-Umgebung nicht und würde `$UNSLOTH_API_KEY` nie sehen.
+
+    Fehlt die Datei, gibt es einen leeren Key und eine deutliche Konsolenmeldung —
+    kein Absturz beim App-Start. Der Server antwortet dann mit 401, was als
+    LLMError sauber in der Menüleiste landet.
+    """
+    path = (llm_config.get("api_key_file") or "").strip()
+    if not path:
+        return llm_config.get("api_key", "")
+    try:
+        return Path(path).expanduser().read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        print(
+            f"[voxprompt] API-Key-Datei nicht lesbar ({path}): {exc} — "
+            "Anfragen ohne Key werden vom Server evtl. mit 401 abgelehnt.",
+            flush=True,
+        )
+        return llm_config.get("api_key", "")
 
 
 class LLMError(Exception):
@@ -39,6 +67,7 @@ class LLMBackend(Protocol):
         temperature: float | None = None,
         max_tokens: int | None = None,
         timeout: float | None = None,
+        reasoning_effort: str | None = None,
     ) -> str: ...
 
     def close(self) -> None: ...
@@ -87,7 +116,7 @@ class LLMClient:
         return cls(
             base_url=llm.get("llm_endpoint", "http://127.0.0.1:8080/v1"),
             model=llm.get("llm_model", ""),
-            api_key=llm.get("api_key", ""),
+            api_key=resolve_api_key(llm),
             timeout_seconds=llm.get("timeout_seconds", 60),
             max_tokens=llm.get("max_tokens", 2000),
             disable_thinking=llm.get("disable_thinking", True),
@@ -102,13 +131,21 @@ class LLMClient:
         temperature: float | None = None,
         max_tokens: int | None = None,
         timeout: float | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         """Schickt System- + User-Message und gibt den Antworttext zurück.
 
         Die optionalen Parameter überschreiben die Konstruktor-Defaults für diesen
         einen Request (per-Modus Overrides): `model` das Modell, `temperature` die
         Sampling-Temperatur (ohne Angabe entscheidet der Server), `max_tokens` das
-        Antwort-Budget, `timeout` die Wartezeit in Sekunden.
+        Antwort-Budget, `timeout` die Wartezeit in Sekunden, `reasoning_effort` die
+        Denktiefe von Reasoning-Modellen ("low"/"medium"/"xhigh" bei Qwen3.x).
+
+        Zu `reasoning_effort`: LM Studio reicht `chat_template_kwargs.enable_thinking`
+        NICHT ans Chat-Template durch, `reasoning_effort` dagegen schon (gemessen an
+        Qwen3.8-27B: xhigh-Default ~380 Reasoning-Tokens/30 s, "low" ~190/16 s bei
+        gleichem Ergebnis). Für Thinking-Modelle am endpoint-Backend ist das der
+        einzige per API wirksame Hebel gegen unnötige Denkzeit.
 
         Wirft bei jedem Problem (Endpoint nicht erreichbar, Timeout, HTTP-Fehler,
         unerwartete Antwort) ein LLMError mit klarer Meldung — kein stiller Absturz.
@@ -124,6 +161,8 @@ class LLMClient:
         }
         if temperature is not None:
             payload["temperature"] = temperature
+        if reasoning_effort:
+            payload["reasoning_effort"] = reasoning_effort
         if self.disable_thinking:
             # Reasoning-/Thinking-Modelle (z. B. Qwen3.x) verbrauchen sonst das ganze
             # Token-Budget fürs Denken und liefern leeren content. Schaltet das Denken
@@ -213,7 +252,12 @@ class InProcessLLM:
         return cls(
             model=llm.get("llm_model", ""),
             max_tokens=llm.get("max_tokens", 2000),
-            disable_thinking=llm.get("disable_thinking", True),
+            # Eigener Schalter für in-process: das Gemma-E4B-Finetune wurde mit dem
+            # Standard-Template trainiert (bei Gemma 4 inkl. <|think|>-Marker) und
+            # antwortet trotzdem direkt. enable_thinking=false entfernt den Marker und
+            # weicht damit vom Trainingsformat ab -> dort inprocess_disable_thinking = false.
+            # Ohne Angabe gilt disable_thinking (wichtig für Qwen-Thinking-Modelle).
+            disable_thinking=llm.get("inprocess_disable_thinking", llm.get("disable_thinking", True)),
         )
 
     def _ensure_loaded(self, model_id: str) -> None:
@@ -253,14 +297,17 @@ class InProcessLLM:
         temperature: float | None = None,
         max_tokens: int | None = None,
         timeout: float | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         """Erzeugt die Antwort lokal über mlx_lm — identische Semantik wie LLMClient.
 
         `model` wählt das Modell für diesen Aufruf (per-Modus-Modelle): weicht es
         vom aktuell geladenen ab, wird gewechselt (entladen + laden, ~10 s).
         Ohne Angabe läuft self.model_id. `max_tokens` überschreibt das Budget;
-        `temperature` und `timeout` werden ignoriert (mlx_lm-Default-Sampler,
-        synchrone Generierung).
+        `temperature` setzt den mlx_lm-Sampler (ohne Angabe: greedy);
+        `reasoning_effort` geht (falls gesetzt) als Chat-Template-Argument mit —
+        hier greift zusätzlich `enable_thinking=false`, weil mlx_lm das Template
+        selbst rendert. `timeout` wird ignoriert (synchrone Generierung).
         """
         from mlx_lm import generate
 
@@ -274,18 +321,37 @@ class InProcessLLM:
             if self.disable_thinking:
                 # Spiegelt chat_template_kwargs.enable_thinking=false des HTTP-Backends.
                 template_kwargs["enable_thinking"] = False
+            elif reasoning_effort:
+                # Nur sinnvoll, wenn überhaupt gedacht wird (bei enable_thinking=false
+                # ignoriert das Qwen-Template den Wert ohnehin).
+                template_kwargs["reasoning_effort"] = reasoning_effort
             prompt = self._tokenizer.apply_chat_template(
                 messages,
                 add_generation_prompt=True,
                 tokenize=False,
                 **template_kwargs,
             )
+            gen_kwargs = {}
+            if temperature is not None:
+                # mlx_lm generiert sonst gierig (temp=0). Der prompt-tuner wurde mit
+                # temperature 0.2 trainiert und validiert — ohne Sampler liefe er
+                # hier anders als in der Trainings-/LM-Studio-Umgebung.
+                try:
+                    from mlx_lm.sample_utils import make_sampler
+
+                    gen_kwargs["sampler"] = make_sampler(temp=float(temperature))
+                except Exception as exc:
+                    print(
+                        f"[voxprompt] Sampler nicht setzbar ({exc}) — greedy decoding",
+                        flush=True,
+                    )
             output = generate(
                 self._model,
                 self._tokenizer,
                 prompt=prompt,
                 max_tokens=max_tokens or self.max_tokens,
                 verbose=False,
+                **gen_kwargs,
             )
         except Exception as exc:
             raise LLMError(f"In-Process-LLM fehlgeschlagen: {exc}") from exc
@@ -300,9 +366,16 @@ class InProcessLLM:
         self._unload()
 
 
-def create_llm(config: dict) -> LLMBackend:
-    """Wählt das Backend anhand von [llm] llm_backend ("endpoint" | "inprocess")."""
-    backend = config.get("llm", {}).get("llm_backend", "endpoint")
+def create_llm(config: dict, backend: str | None = None) -> LLMBackend:
+    """Baut ein Backend: "endpoint" (HTTP) oder "inprocess" (MLX im Prozess).
+
+    Ohne `backend` entscheidet `[llm] llm_backend`. Explizit gesetzt wird es für
+    die per-Modus-Backends gebraucht: Bereinigen läuft über HTTP gegen Unsloth
+    Desktop (GGUF/llama.cpp), der Prompt-Modus in-process über MLX — das
+    prompt-tuner-Finetune liegt nur als MLX vor und ist für llama.cpp nicht ladbar.
+    """
+    if backend is None:
+        backend = config.get("llm", {}).get("llm_backend", "endpoint")
     if backend == "inprocess":
         return InProcessLLM.from_config(config)
     return LLMClient.from_config(config)

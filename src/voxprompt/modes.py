@@ -4,6 +4,8 @@
 - cleanup : Transkript bereinigen (prompts/cleanup.md).
 - prompt  : aus Gedanken-Dump einen einsatzbereiten Prompt bauen
             (prompts/prompt_builder.md).
+- auto    : Laya (laya.py) entscheidet pro Diktat zwischen cleanup und prompt.
+            Wird in app.py aufgelöst, bevor process() läuft.
 
 Lädt die System-Prompts aus prompts/ und dispatcht den Text über llm.complete().
 """
@@ -22,6 +24,7 @@ PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 
 
 class Mode(str, Enum):
+    AUTO = "auto"
     RAW = "raw"
     CLEANUP = "cleanup"
     PROMPT = "prompt"
@@ -31,6 +34,7 @@ class ProcessingPhase(str, Enum):
     """Phasen der Nachbearbeitungspipeline — für UI-Feedback."""
 
     TRANSCRIBING = "transcribing"
+    DECIDING = "deciding"       # auto mode: Laya wählt cleanup/prompt
     CLEANING = "cleaning"       # cleanup mode LLM
     PROMPTING = "prompting"     # prompt mode LLM
     RAW_DONE = "raw_done"       # raw mode (kein LLM)
@@ -48,6 +52,19 @@ _CLEANUP_LANGUAGE_VARIANTS = {
     "en": "cleanup_en",
 }
 
+# Prompt-Satz "e4b": die Systemprompts, mit denen das Gemma-E4B-Finetune trainiert
+# wurde (voxprompt-e4b-data/prompts/e4b_*.txt, byte-genau kopiert). Das Modell
+# erwartet exakt diese Texte — jede Änderung verschlechtert es messbar.
+# Bereinigen: ein Prompt für alle Sprachen (die Sprache des Diktats bleibt).
+# Prompt-Modus: die Sprachwahl legt fest, in welcher Sprache der Prompt entsteht.
+_E4B_PROMPTS = {
+    (Mode.CLEANUP, "de"): "e4b_clean",
+    (Mode.CLEANUP, "en"): "e4b_clean",
+    (Mode.PROMPT, "de"): "e4b_prompt_de",
+    (Mode.PROMPT, "en"): "e4b_prompt_en",
+}
+PROMPT_SETS = ("default", "e4b")
+
 
 @lru_cache(maxsize=None)
 def load_prompt(name: str) -> str:
@@ -64,6 +81,7 @@ def process(
     language: str = "de",
     model_override: str | None = None,
     request_overrides: dict | None = None,
+    prompt_set: str = "default",
 ) -> str:
     """Wendet den gewählten Modus auf das Transkript an und gibt das Ergebnis zurück.
 
@@ -77,10 +95,16 @@ def process(
     Wenn None, nutzt das Backend sein Default-Modell.
     request_overrides: optionale per-Modus-Parameter für llm.complete()
     (temperature/max_tokens/timeout — z. B. die Trainings-Parameter des Prompt-Tuners).
+    prompt_set: "default" (prompts/cleanup*.md, prompt_builder.md) oder "e4b"
+    (die Trainings-Prompts des Gemma-E4B-Finetunes, siehe _E4B_PROMPTS).
     """
     if mode == Mode.RAW:
         return transcript
-    if mode == Mode.CLEANUP:
+    if mode == Mode.AUTO:
+        raise ValueError("Mode.AUTO muss vorher aufgelöst werden (Laya-Entscheidung in app.py)")
+    if prompt_set == "e4b":
+        prompt_name = _E4B_PROMPTS.get((mode, language), _E4B_PROMPTS[(mode, "de")])
+    elif mode == Mode.CLEANUP:
         prompt_name = _CLEANUP_LANGUAGE_VARIANTS.get(language, "cleanup")
     else:
         prompt_name = _PROMPT_FILE[mode]

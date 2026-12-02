@@ -5,6 +5,29 @@ Deterministisch über httpx.MockTransport — kein laufender Server nötig.
 
 from __future__ import annotations
 
+from voxprompt.llm import resolve_api_key
+
+
+def test_api_key_aus_datei_hat_vorrang(tmp_path) -> None:
+    """Der Key kommt aus einer Datei außerhalb des Repos — config.toml ist öffentlich."""
+    key_file = tmp_path / "unsloth.key"
+    key_file.write_text("sk-geheim-123\n", encoding="utf-8")
+    cfg = {"api_key": "steht-im-repo", "api_key_file": str(key_file)}
+    assert resolve_api_key(cfg) == "sk-geheim-123"  # getrimmt, Datei gewinnt
+
+
+def test_api_key_ohne_datei_faellt_auf_config_zurueck() -> None:
+    assert resolve_api_key({"api_key": "direkt"}) == "direkt"
+    assert resolve_api_key({"api_key": "direkt", "api_key_file": ""}) == "direkt"
+    assert resolve_api_key({}) == ""
+
+
+def test_fehlende_key_datei_stuerzt_nicht_ab(tmp_path, capsys) -> None:
+    """Fehlt die Datei, startet die App trotzdem — der Server meldet dann 401."""
+    cfg = {"api_key": "", "api_key_file": str(tmp_path / "gibtsnicht.key")}
+    assert resolve_api_key(cfg) == ""
+    assert "nicht lesbar" in capsys.readouterr().out
+
 import json
 
 import httpx
@@ -177,3 +200,13 @@ def test_inprocess_wechselt_modell_pro_aufruf(monkeypatch) -> None:
 
     llm.close()
     assert llm._model is None and llm._loaded_id is None
+
+
+def test_inprocess_disable_thinking_eigener_schalter() -> None:
+    from voxprompt.llm import InProcessLLM
+
+    # ohne eigenen Schalter gilt disable_thinking
+    assert InProcessLLM.from_config({"llm": {"disable_thinking": True}}).disable_thinking is True
+    # eigener Schalter hat Vorrang (E4B-Finetune: Trainingsformat mit <|think|>-Marker)
+    cfg = {"llm": {"disable_thinking": True, "inprocess_disable_thinking": False}}
+    assert InProcessLLM.from_config(cfg).disable_thinking is False

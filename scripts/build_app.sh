@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Baut die eigenständige dist/voxprompt.app mit py2app (Phase 2, Schritt 4).
+# Eigener Build mit der Dev-Config (lokale Modelle, Auto-Modus):
+#   VOXPROMPT_BUNDLE_CONFIG=config.toml ./scripts/build_app.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

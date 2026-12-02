@@ -1,0 +1,177 @@
+"""Kontext für die Auto-Modus-Entscheidung (Laya): Ziel-App und Sprache des Diktats.
+
+Laya wurde mit Zuständen {"app", "language", "dictation"} trainiert, wobei `app` einer
+von 17 festen Namen ist (voxprompt-laya-data, QWEN_PROMPT.md). Die App ist ein starkes
+Signal: auf dem Testsplit fällt die Genauigkeit ohne App von 95 % auf 85 %, ohne die
+Browser-URL (Claude/ChatGPT/Gmail) auf 92 %. Deshalb:
+
+- Vordergrund-App beim Aufnahmestart über NSWorkspace (Bundle-ID -> Trainingsname,
+  ähnliche Apps auf die nächstliegende Kategorie).
+- Bei Browsern die URL des aktiven Tabs per AppleScript (Safari + Chromium-Familie).
+  Beim ersten Mal fragt macOS nach der Erlaubnis („voxprompt möchte Safari steuern“);
+  ohne Erlaubnis oder bei Firefox bleibt es bei „Browser (allgemein)“.
+- Sprache de/en/mixed über Funktionswörter. Beeinflusst Laya kaum (2 von 341
+  Entscheidungen im Test), muss aber im Trainingsformat vorliegen.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from dataclasses import dataclass
+
+GENERIC_BROWSER = "Browser (allgemein)"
+
+# Bundle-ID -> Name aus dem Laya-Training (bzw. nächstliegende Kategorie).
+APP_NAMES: dict[str, str] = {
+    # Mail
+    "com.apple.mail": "Mail",
+    "com.microsoft.Outlook": "Mail",
+    "com.readdle.smartemail-Mac": "Mail",
+    "it.bloop.airmail2": "Mail",
+    # Chat
+    "net.whatsapp.WhatsApp": "WhatsApp",
+    "desktop.WhatsApp": "WhatsApp",
+    "ru.keepcoder.Telegram": "WhatsApp",
+    "org.whispersystems.signal-desktop": "WhatsApp",
+    "com.apple.MobileSMS": "Nachrichten",
+    "com.tinyspeck.slackmacgap": "Slack",
+    "com.microsoft.teams2": "Slack",
+    "com.microsoft.teams": "Slack",
+    "com.hnc.Discord": "Discord",
+    # Notizen/Dokumente
+    "md.obsidian": "Obsidian",
+    "com.apple.Notes": "Notizen",
+    "net.shinyfrog.bear": "Notizen",
+    "notion.id": "Obsidian",
+    "com.apple.reminders": "Erinnerungen",
+    "com.microsoft.Word": "Word",
+    "com.apple.iWork.Pages": "Pages",
+    "com.apple.TextEdit": "Pages",
+    "com.google.Chrome.app.docs": "Word",
+    # KI-Apps (im Training nur als Browser-Variante vorhanden)
+    "com.openai.chat": "Browser (ChatGPT)",
+    "com.anthropic.claudefordesktop": "Browser (Claude)",
+    # Code
+    "com.todesktop.230313mzl4w4u92": "Cursor",
+    "com.microsoft.VSCode": "VS Code",
+    "com.microsoft.VSCodeInsiders": "VS Code",
+    "com.exafunction.windsurf": "VS Code",
+    "dev.zed.Zed": "VS Code",
+    "com.apple.dt.Xcode": "VS Code",
+    "com.jetbrains.pycharm": "VS Code",
+    "com.jetbrains.pycharm.ce": "VS Code",
+    "com.jetbrains.intellij": "VS Code",
+    "com.apple.Terminal": "Terminal",
+    "com.googlecode.iterm2": "Terminal",
+    "dev.warp.Warp-Stable": "Terminal",
+    "com.mitchellh.ghostty": "Terminal",
+    "net.kovidgoyal.kitty": "Terminal",
+}
+
+# Browser: Bundle-ID -> AppleScript, das die URL des aktiven Tabs liefert (None = keins).
+_CHROMIUM = 'tell application id "{bid}" to return URL of active tab of front window'
+BROWSERS: dict[str, str | None] = {
+    "com.apple.Safari": 'tell application id "{bid}" to return URL of front document',
+    "com.apple.SafariTechnologyPreview": 'tell application id "{bid}" to return URL of front document',
+    "com.google.Chrome": _CHROMIUM,
+    "com.google.Chrome.canary": _CHROMIUM,
+    "company.thebrowser.Browser": _CHROMIUM,  # Arc
+    "com.brave.Browser": _CHROMIUM,
+    "com.microsoft.edgemac": _CHROMIUM,
+    "com.vivaldi.Vivaldi": _CHROMIUM,
+    "com.operasoftware.Opera": _CHROMIUM,
+    "org.mozilla.firefox": None,  # kein AppleScript-Zugriff auf die URL
+    "app.zen-browser.zen": None,
+}
+
+# Host -> Browser-Variante aus dem Training.
+_URL_RULES: tuple[tuple[str, str], ...] = (
+    (r"(^|\.)claude\.ai$", "Browser (Claude)"),
+    (r"(^|\.)(chatgpt\.com|chat\.openai\.com)$", "Browser (ChatGPT)"),
+    (r"^mail\.google\.com$", "Browser (Gmail)"),
+)
+
+
+@dataclass(frozen=True)
+class FrontApp:
+    name: str        # lokalisierter Name, z. B. "Safari"
+    bundle_id: str   # z. B. "com.apple.Safari"
+
+
+def frontmost_app() -> FrontApp | None:
+    """Vordergrund-App (NSWorkspace). None, wenn nicht ermittelbar."""
+    try:
+        from AppKit import NSWorkspace
+
+        app = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if app is None:
+            return None
+        return FrontApp(str(app.localizedName() or ""), str(app.bundleIdentifier() or ""))
+    except Exception:
+        return None
+
+
+def browser_url(bundle_id: str, timeout: float = 1.0) -> str | None:
+    """URL des aktiven Tabs per AppleScript; None bei Fehler/Timeout/fehlender Erlaubnis."""
+    script = BROWSERS.get(bundle_id)
+    if not script:
+        return None
+    try:
+        out = subprocess.run(
+            ["osascript", "-e", script.format(bid=bundle_id)],
+            capture_output=True, text=True, timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    url = out.stdout.strip()
+    return url if out.returncode == 0 and url else None
+
+
+def browser_category(url: str | None) -> str:
+    if not url:
+        return GENERIC_BROWSER
+    m = re.match(r"^[a-z][a-z0-9+.-]*://([^/:?#]+)", url.strip(), re.IGNORECASE)
+    host = m.group(1).lower() if m else ""
+    for pattern, name in _URL_RULES:
+        if re.search(pattern, host):
+            return name
+    return GENERIC_BROWSER
+
+
+def laya_app_name(app: FrontApp | None, url_lookup=browser_url) -> str:
+    """Name der Ziel-App im Laya-Trainingsformat."""
+    if app is None:
+        return GENERIC_BROWSER
+    if app.bundle_id in BROWSERS:
+        return browser_category(url_lookup(app.bundle_id))
+    if app.bundle_id in APP_NAMES:
+        return APP_NAMES[app.bundle_id]
+    # Unbekannte App: die neutralste Trainingskategorie (dort kommen beide Labels vor).
+    return GENERIC_BROWSER
+
+
+# --- Sprache --------------------------------------------------------------------
+# Funktionswörter; kalibriert auf den Laya-Trainingsdaten (de/en zu 99 % richtig,
+# „mixed“ = Deutsch mit englischen Einschüben ist schwerer, für Laya aber unkritisch).
+_DE = set(
+    "der die das und ist nicht mit für ein eine einen zu auf den dem ich du es wir oder "
+    "wenn dass bitte sie wie was auch noch aus bei von im sind schreibe erkläre erstelle "
+    "soll sollte kannst mir mich hab habe mal ähm äh nee".split()
+)
+_EN = set(
+    "the and is to of for with a that this it you please be are what how write explain "
+    "create my i your should can me which from um uh like so just".split()
+)
+
+
+def detect_language(text: str, fallback: str = "de") -> str:
+    """'de', 'en' oder 'mixed' im Format des Laya-Trainings."""
+    words = re.findall(r"[a-zäöüß']+", text.lower())
+    de = sum(w in _DE for w in words)
+    en = sum(w in _EN for w in words)
+    if de + en == 0:
+        return fallback if fallback in ("de", "en") else "de"
+    if min(de, en) >= 2 and min(de, en) / (de + en) >= 0.15:
+        return "mixed"
+    return "de" if de >= en else "en"
