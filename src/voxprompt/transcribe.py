@@ -80,6 +80,40 @@ def _load_audio(wav_path: str) -> np.ndarray:
     return np.ascontiguousarray(audio)
 
 
+def is_loaded() -> bool:
+    """True, wenn ein Whisper-Modell im Speicher gehalten wird."""
+    holder, loader = _whisper_caches()
+    cached = loader is not None and hasattr(loader, "cache_info") and loader.cache_info().currsize > 0
+    return cached or (holder is not None and holder.model is not None)
+
+
+def unload() -> bool:
+    """Gibt das gecachte Whisper-Modell frei. True, wenn eins geladen war.
+
+    Zwei Stellen halten es: mlx-whispers `ModelHolder` (Klassenattribut) und der
+    lru_cache um `load_model` aus `models.install_session_caches()`. Beide leeren;
+    das nächste `transcribe()` lädt neu. Die Metal-Buffer gibt erst `mx.clear_cache()`
+    beim Aufrufer zurück.
+    """
+    if not is_loaded():
+        return False
+    holder, loader = _whisper_caches()
+    if holder is not None:
+        holder.model = None
+        holder.model_path = None
+    if loader is not None and hasattr(loader, "cache_clear"):
+        loader.cache_clear()
+    return True
+
+
+def _whisper_caches():
+    # `mlx_whisper.transcribe` ist im Paket die Funktion, nicht das Modul.
+    import sys
+
+    module = sys.modules.get("mlx_whisper.transcribe")
+    return getattr(module, "ModelHolder", None), getattr(module, "load_model", None)
+
+
 def transcribe(wav_path: str, model: str = DEFAULT_MODEL, language: str = "de") -> str:
     """Transkribiert eine WAV-Datei und gibt den reinen Text zurück.
 

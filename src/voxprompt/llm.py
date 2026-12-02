@@ -361,6 +361,20 @@ class InProcessLLM:
             raise LLMError("In-Process-LLM lieferte keinen Text.")
         return content
 
+    @property
+    def is_loaded(self) -> bool:
+        return self._model is not None
+
+    def unload(self) -> bool:
+        """Entlädt das Modell (Leerlauf); das nächste `complete()` lädt es neu.
+
+        True, wenn eins geladen war.
+        """
+        if self._model is None:
+            return False
+        self._unload()
+        return True
+
     def close(self) -> None:
         """Gibt das geladene Modell frei (für die nächste Session neu laden)."""
         self._unload()

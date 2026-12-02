@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import gc
 import os
 import queue
 import signal
@@ -238,6 +239,15 @@ class VoxPromptApp(rumps.App):
         # Vordergrund-App beim Aufnahmestart (Ziel des Diktats, Signal für Laya).
         self._recording_app: context.FrontApp | None = None
 
+        # Leerlauf: nach N Minuten ohne Diktat Whisper, Sprachmodell und Laya entladen
+        # (RAM/Metal-Speicher zurück ans System); das nächste Diktat lädt sie neu.
+        # 0 = nie entladen.
+        mem_cfg = config.get("memory", {})
+        self._unload_after_s = max(0.0, float(mem_cfg.get("unload_after_minutes", 5))) * 60
+        self._last_activity = time.monotonic()
+        self._idle_unloaded = False
+        self._idle_timer = rumps.Timer(self._check_idle_unload, 15)
+
         # Whisper-Loader cachen, damit das Modell über Aufrufe im Speicher bleibt.
         models.install_session_caches()
         self._missing_models = models.missing_models(config)
@@ -349,6 +359,8 @@ class VoxPromptApp(rumps.App):
         # Laya vorladen, damit das erste Auto-Diktat nicht auf das Laden wartet.
         if self._mode == Mode.AUTO:
             threading.Thread(target=self._get_laya, daemon=True).start()
+        if self._unload_after_s:
+            self._idle_timer.start()
         self._register_exit_hooks()
         super().run()
 
@@ -574,7 +586,56 @@ class VoxPromptApp(rumps.App):
 
     # --- Pipeline-Callbacks (laufen auf dem Hotkey-Worker-Thread) ---
 
+    # --- Leerlauf: Modelle entladen ---
+
+    def _mark_activity(self) -> None:
+        self._last_activity = time.monotonic()
+        self._idle_unloaded = False
+
+    def _check_idle_unload(self, _timer: "rumps.Timer") -> None:
+        """Timer (Main-Thread, alle 15 s): nach der Leerlaufzeit einmal entladen."""
+        if self._idle_unloaded or not self._unload_after_s:
+            return
+        if time.monotonic() - self._last_activity < self._unload_after_s:
+            return
+        if self._recorder.is_recording or self._processing:
+            return
+        self._idle_unloaded = True
+        threading.Thread(target=self._unload_models, daemon=True).start()
+
+    def _unload_models(self) -> list[str]:
+        """Gibt Whisper, In-Process-Sprachmodell und Laya frei. Rückgabe: was entladen wurde.
+
+        Hält dabei den Processing-Lock: läuft gerade ein Diktat, wird nichts entladen,
+        und ein neues Diktat wartet die paar Millisekunden ab, bis das Entladen fertig
+        ist, und lädt dann neu.
+        """
+        with self._processing_lock:
+            if self._processing_count or self._recorder.is_recording:
+                return []
+            freed = []
+            if transcribe.unload():
+                freed.append("Whisper")
+            # Liste statt any(): jedes Backend soll entladen werden.
+            if any([b.unload() for b in self._llm_backends if hasattr(b, "unload")]):
+                freed.append("Sprachmodell")
+            with self._laya_lock:
+                if self._laya is not None:
+                    self._laya = None
+                    freed.append("Laya")
+            if freed:
+                gc.collect()
+                with contextlib.suppress(Exception):
+                    import mlx.core as mx
+
+                    mx.clear_cache()  # Metal-Buffer wirklich ans System zurückgeben
+        if freed:
+            minutes = self._unload_after_s / 60
+            print(f"[voxprompt] {minutes:g} min ungenutzt — entladen: {', '.join(freed)}", flush=True)
+        return freed
+
     def _start_recording(self) -> None:
+        self._mark_activity()
         if not self._models_ready:
             msg = "Modelle werden noch geladen …" if self._downloading else "Modelle nicht bereit"
             print(f"[voxprompt] {msg} — Aufnahme verschoben", flush=True)
@@ -736,6 +797,7 @@ class VoxPromptApp(rumps.App):
             self._deliver(final, title, mode)
         finally:
             self._processing_phase = None
+            self._mark_activity()  # Leerlauf zählt ab dem Ende des Diktats
             self._end_processing()
             # Temporäre WAV wegräumen — sonst sammeln sie sich unbegrenzt in TMPDIR an.
             with contextlib.suppress(OSError):
