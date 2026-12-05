@@ -168,7 +168,7 @@ class VoxPromptApp(rumps.App):
         }
 
         # Satz der System-Prompts: "default" (prompts/cleanup*.md, prompt_builder.md)
-        # oder "e4b" (Trainings-Prompts des Gemma-E4B-Finetunes, siehe modes.py).
+        # oder "e4b" / "e4b-v22" (Trainings-Prompts des Gemma-E4B-Finetunes, siehe modes.py).
         self._prompt_set = llm_cfg.get("system_prompts", "default")
         if self._prompt_set not in modes.PROMPT_SETS:
             print(

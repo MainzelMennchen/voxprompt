@@ -160,6 +160,22 @@ def test_e4b_unbekannte_sprache_faellt_auf_deutsch_zurueck() -> None:
     assert llm.calls[0][0] == load_prompt("e4b_prompt_de")
 
 
+def test_e4b_v22_prompt_modus_nutzt_v22_prompts() -> None:
+    llm = FakeLLM("ok")
+    process(Mode.PROMPT, "mach mir einen plan", llm, language="de", prompt_set="e4b-v22")
+    process(Mode.PROMPT, "mach mir einen plan", llm, language="en", prompt_set="e4b-v22")
+    process(Mode.PROMPT, "x", llm, language="fr", prompt_set="e4b-v22")
+    assert llm.calls[0][0] == llm.calls[2][0] == load_prompt("e4b_v22_prompt_de")
+    assert "reine Feststellung" in llm.calls[0][0]
+    assert "Schreibe den Prompt auf Englisch." in llm.calls[1][0]
+
+
+def test_e4b_v22_cleanup_wie_v1() -> None:
+    llm = FakeLLM("ok")
+    process(Mode.CLEANUP, "ähm hallo", llm, language="de", prompt_set="e4b-v22")
+    assert llm.calls[0][0] == load_prompt("e4b_clean")
+
+
 def test_default_prompt_satz_bleibt_unveraendert() -> None:
     llm = FakeLLM("ok")
     process(Mode.CLEANUP, "x", llm, language="en")

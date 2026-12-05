@@ -63,7 +63,17 @@ _E4B_PROMPTS = {
     (Mode.PROMPT, "de"): "e4b_prompt_de",
     (Mode.PROMPT, "en"): "e4b_prompt_en",
 }
-PROMPT_SETS = ("default", "e4b")
+# Prompt-Satz "e4b-v22": Trainings-Prompts des E4B v2.2 (voxprompt-e4b-data/prompts/v22/,
+# byte-genau). Bereinigen ist unverändert, der Prompt-Modus beschreibt Gliederung,
+# Nachrichten an Menschen und dass reine Feststellungen nur bereinigt werden.
+_E4B_V22_PROMPTS = {
+    (Mode.CLEANUP, "de"): "e4b_clean",
+    (Mode.CLEANUP, "en"): "e4b_clean",
+    (Mode.PROMPT, "de"): "e4b_v22_prompt_de",
+    (Mode.PROMPT, "en"): "e4b_v22_prompt_en",
+}
+_E4B_SETS = {"e4b": _E4B_PROMPTS, "e4b-v22": _E4B_V22_PROMPTS}
+PROMPT_SETS = ("default", *_E4B_SETS)
 
 
 @lru_cache(maxsize=None)
@@ -95,15 +105,16 @@ def process(
     Wenn None, nutzt das Backend sein Default-Modell.
     request_overrides: optionale per-Modus-Parameter für llm.complete()
     (temperature/max_tokens/timeout — z. B. die Trainings-Parameter des Prompt-Tuners).
-    prompt_set: "default" (prompts/cleanup*.md, prompt_builder.md) oder "e4b"
-    (die Trainings-Prompts des Gemma-E4B-Finetunes, siehe _E4B_PROMPTS).
+    prompt_set: "default" (prompts/cleanup*.md, prompt_builder.md), "e4b" oder
+    "e4b-v22" (die Trainings-Prompts des jeweiligen Gemma-E4B-Finetunes, siehe _E4B_SETS).
     """
     if mode == Mode.RAW:
         return transcript
     if mode == Mode.AUTO:
         raise ValueError("Mode.AUTO muss vorher aufgelöst werden (Laya-Entscheidung in app.py)")
-    if prompt_set == "e4b":
-        prompt_name = _E4B_PROMPTS.get((mode, language), _E4B_PROMPTS[(mode, "de")])
+    if prompt_set in _E4B_SETS:
+        table = _E4B_SETS[prompt_set]
+        prompt_name = table.get((mode, language), table[(mode, "de")])
     elif mode == Mode.CLEANUP:
         prompt_name = _CLEANUP_LANGUAGE_VARIANTS.get(language, "cleanup")
     else:
