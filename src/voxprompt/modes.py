@@ -72,7 +72,16 @@ _E4B_V22_PROMPTS = {
     (Mode.PROMPT, "de"): "e4b_v22_prompt_de",
     (Mode.PROMPT, "en"): "e4b_v22_prompt_en",
 }
-_E4B_SETS = {"e4b": _E4B_PROMPTS, "e4b-v22": _E4B_V22_PROMPTS}
+# Prompt-Satz "e4b-v24": Trainings-Prompts des E4B v2.4 (voxprompt-e4b-data/prompts/v24/,
+# byte-genau). Wie v2.2, nur steht die Form der Antwort lediglich im Prompt, wenn das
+# Diktat sie nennt.
+_E4B_V24_PROMPTS = {
+    (Mode.CLEANUP, "de"): "e4b_clean",
+    (Mode.CLEANUP, "en"): "e4b_clean",
+    (Mode.PROMPT, "de"): "e4b_v24_prompt_de",
+    (Mode.PROMPT, "en"): "e4b_v24_prompt_en",
+}
+_E4B_SETS = {"e4b": _E4B_PROMPTS, "e4b-v22": _E4B_V22_PROMPTS, "e4b-v24": _E4B_V24_PROMPTS}
 PROMPT_SETS = ("default", *_E4B_SETS)
 
 
@@ -105,8 +114,8 @@ def process(
     Wenn None, nutzt das Backend sein Default-Modell.
     request_overrides: optionale per-Modus-Parameter für llm.complete()
     (temperature/max_tokens/timeout — z. B. die Trainings-Parameter des Prompt-Tuners).
-    prompt_set: "default" (prompts/cleanup*.md, prompt_builder.md), "e4b" oder
-    "e4b-v22" (die Trainings-Prompts des jeweiligen Gemma-E4B-Finetunes, siehe _E4B_SETS).
+    prompt_set: "default" (prompts/cleanup*.md, prompt_builder.md), "e4b",
+    "e4b-v22" oder "e4b-v24" (die Trainings-Prompts des jeweiligen Gemma-E4B-Finetunes, siehe _E4B_SETS).
     """
     if mode == Mode.RAW:
         return transcript
