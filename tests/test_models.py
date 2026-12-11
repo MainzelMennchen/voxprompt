@@ -110,3 +110,33 @@ def test_install_session_caches_cached_und_idempotent() -> None:
     loader = mod.load_model
     models.install_session_caches()  # zweiter Aufruf darf nicht erneut wrappen
     assert mod.load_model is loader
+
+
+def test_split_repo_mit_und_ohne_unterordner() -> None:
+    assert models.split_repo("org/name") == ("org/name", "")
+    assert models.split_repo("org/name/mlx") == ("org/name", "mlx")
+    assert models.split_repo("org/name/a/b/") == ("org/name", "a/b")
+
+
+def test_required_models_laya_aus_dem_hub_nur_ohne_lokalen_ordner() -> None:
+    cfg = {"transcription": {"whisper_model": "w"}, "llm": {"llm_backend": "endpoint"},
+           "laya": {"model_repo": "org/laya/mlx"}}
+    assert models.required_models(cfg) == {"Spracherkennung": "w", "Entscheidungsmodell": "org/laya/mlx"}
+    cfg["laya"]["model_dir"] = "/irgendwo/lokal"
+    assert models.required_models(cfg) == {"Spracherkennung": "w"}
+
+
+def test_bundle_config_laedt_e4b_und_laya() -> None:
+    """Die Verteil-Config zeigt auf E4B v2.5 mit passendem Prompt-Satz und auf Laya."""
+    import tomllib
+    from pathlib import Path
+
+    cfg = tomllib.loads((Path(__file__).parent.parent / "packaging" / "config.toml").read_text())
+    req = models.required_models(cfg)
+    assert req == {
+        "Spracherkennung": "mlx-community/whisper-large-v3-mlx",
+        "Sprachmodell": "MainzelMennchen/voxprompt-e4b",
+        "Entscheidungsmodell": "MainzelMennchen/LayaVoxprompt/mlx",
+    }
+    assert cfg["llm"]["system_prompts"] == "e4b-v24"
+    assert cfg["logging"]["dictation_log"] == "" and cfg["logging"]["training_log"] == ""

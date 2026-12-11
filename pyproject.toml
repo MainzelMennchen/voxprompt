@@ -3,7 +3,7 @@ name = "voxprompt"
 version = "0.1.0"
 description = "Lokales Push-to-Talk-Diktiertool für macOS: mlx-whisper STT + lokale LLM-Nachbearbeitung in drei Modi."
 readme = "README.md"
-license = "CC-BY-NC-ND-4.0"
+license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 

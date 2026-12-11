@@ -2,7 +2,7 @@
 
 **English** · [Deutsch](README.de.md)
 
-[![License: CC BY-NC-ND 4.0](https://img.shields.io/badge/License-CC%20BY--NC--ND%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-nd/4.0/)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)](https://www.python.org/)
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black.svg)](https://www.apple.com/macos/)
 
@@ -209,11 +209,21 @@ The distributed app ships with this log switched off.
 
 © 2026 Erik ([github.com/MainzelMennchen](https://github.com/MainzelMennchen)).
 
-**CC BY-NC-ND 4.0** ([Creative Commons Attribution-NonCommercial-NoDerivatives 4.0
-International](https://creativecommons.org/licenses/by-nc-nd/4.0/)). See
-[LICENSE](LICENSE).
+The source code is licensed under the **GNU General Public License v3.0**
+([GPL-3.0-only](https://www.gnu.org/licenses/gpl-3.0)). See [LICENSE](LICENSE).
 
-In short: you may **use and redistribute voxprompt unchanged**, with
-attribution. **Not permitted** are commercial use/profit and the
-redistribution of **modified versions or derivative works** (including
-modified forks). For anything beyond that, please ask.
+In short: you may use, study, modify and redistribute voxprompt, also
+commercially. If you distribute it or a modified version, you must do so under
+the same license and publish the source code.
+
+**Name and logo:** the GPL covers the code only. The name "VoxPrompt" and the app
+icon are not licensed for use by forks; please publish modified versions under
+a different name and icon.
+
+**Models:** the models are downloaded separately and have their own licenses.
+The VoxPrompt models (the fine-tuned Gemma 4 E4B and the Laya decision model)
+and their training data are licensed under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): you may
+use, study and fine-tune them further, but not commercially, and derived models
+must keep the same license. Commercial licenses on request. Whisper and the base
+models keep their original licenses.

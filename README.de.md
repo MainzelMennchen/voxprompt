@@ -2,7 +2,7 @@
 
 [English](README.md) · **Deutsch**
 
-[![License: CC BY-NC-ND 4.0](https://img.shields.io/badge/License-CC%20BY--NC--ND%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-nd/4.0/)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)](https://www.python.org/)
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black.svg)](https://www.apple.com/macos/)
 
@@ -209,11 +209,21 @@ verteilten App ist das Protokoll aus.
 
 © 2026 Erik ([github.com/MainzelMennchen](https://github.com/MainzelMennchen)).
 
-**CC BY-NC-ND 4.0** ([Creative Commons Attribution-NonCommercial-NoDerivatives 4.0
-International](https://creativecommons.org/licenses/by-nc-nd/4.0/)). Siehe
-[LICENSE](LICENSE).
+Der Quellcode steht unter der **GNU General Public License v3.0**
+([GPL-3.0-only](https://www.gnu.org/licenses/gpl-3.0)). Siehe [LICENSE](LICENSE).
 
-Kurz gesagt: Du darfst voxprompt **nutzen und unverändert weitergeben**, mit
-Namensnennung. **Nicht erlaubt** sind kommerzielle Nutzung/Profit sowie das
-Weiterverbreiten von **veränderten Versionen oder abgeleiteten Werken** (auch
-geänderten Forks). Für alles darüber hinaus bitte anfragen.
+Kurz gesagt: Du darfst voxprompt nutzen, untersuchen, verändern und
+weitergeben, auch kommerziell. Wer es oder eine veränderte Fassung weitergibt,
+muss das unter derselben Lizenz tun und den Quellcode veröffentlichen.
+
+**Name und Logo:** Die GPL gilt nur für den Code. Der Name „VoxPrompt" und das
+App-Icon sind für Forks nicht freigegeben; veränderte Fassungen bitte unter
+eigenem Namen und Icon veröffentlichen.
+
+**Modelle:** Die Modelle werden getrennt geladen und haben eigene Lizenzen. Die
+VoxPrompt-Modelle (das feinjustierte Gemma 4 E4B und das Laya-Entscheidungsmodell)
+und ihre Trainingsdaten stehen unter
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): Nutzen,
+untersuchen und weitertrainieren ist erlaubt, aber nicht kommerziell, und
+abgeleitete Modelle behalten dieselbe Lizenz. Kommerzielle Lizenzen auf Anfrage.
+Whisper und die Basismodelle behalten ihre ursprünglichen Lizenzen.

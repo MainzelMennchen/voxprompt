@@ -53,7 +53,34 @@ def required_models(config: dict) -> dict[str, str]:
         if backend == "inprocess" and repo and repo not in seen:
             models[label] = repo
             seen.add(repo)
+    # Laya aus dem Hub nur, wenn kein lokaler Ordner (model_dir) angegeben ist.
+    laya = config.get("laya", {})
+    if not laya.get("model_dir") and laya.get("model_repo"):
+        models["Entscheidungsmodell"] = laya["model_repo"]
     return models
+
+
+def split_repo(spec: str) -> tuple[str, str]:
+    """Zerlegt "org/name" oder "org/name/unterordner" in (Repo-ID, Unterordner).
+
+    HF-Repo-IDs haben genau einen Schrägstrich; alles danach ist ein Ordner im Repo.
+    So lässt sich nur ein Teil eines Repos laden (z. B. die MLX-Fassung von Laya).
+    """
+    parts = spec.strip("/").split("/")
+    return "/".join(parts[:2]), "/".join(parts[2:])
+
+
+def _patterns(subdir: str) -> list[str] | None:
+    return [f"{subdir}/*"] if subdir else None
+
+
+def local_path(spec: str) -> str:
+    """Lokales Verzeichnis eines Modells (ohne Netz); wirft, wenn es fehlt."""
+    if is_local_path(spec):
+        return os.path.expanduser(spec)
+    repo, subdir = split_repo(spec)
+    root = snapshot_download(repo, allow_patterns=_patterns(subdir), local_files_only=True)
+    return os.path.join(root, subdir) if subdir else root
 
 
 def is_local_path(repo: str) -> bool:
@@ -76,7 +103,7 @@ def is_cached(repo: str) -> bool:
     if is_local_path(repo):
         return True
     try:
-        snapshot_download(repo, local_files_only=True)
+        local_path(repo)
         return True
     except Exception:
         return False
@@ -87,17 +114,20 @@ def missing_models(config: dict) -> list[tuple[str, str]]:
     return [(name, repo) for name, repo in required_models(config).items() if not is_cached(repo)]
 
 
-def _total_size(repo: str) -> int:
-    """Gesamtgröße des Repos in Bytes (für die Fortschrittsanzeige), 0 wenn unbekannt."""
+def _total_size(spec: str) -> int:
+    """Größe der zu ladenden Dateien in Bytes (für die Fortschrittsanzeige), 0 wenn unbekannt."""
+    repo, subdir = split_repo(spec)
     try:
         info = HfApi().model_info(repo, files_metadata=True)
-        return sum((s.size or 0) for s in (info.siblings or []))
+        return sum((s.size or 0) for s in (info.siblings or [])
+                   if not subdir or s.rfilename.startswith(subdir + "/"))
     except Exception:
         return 0
 
 
-def _repo_cache_dir(repo: str) -> str:
+def _repo_cache_dir(spec: str) -> str:
     """Cache-Verzeichnis eines Repos: <HF_HUB_CACHE>/models--org--name."""
+    repo, _ = split_repo(spec)
     return os.path.join(HF_HUB_CACHE, "models--" + repo.replace("/", "--"))
 
 
@@ -133,7 +163,8 @@ def download_model(name: str, repo: str, on_progress: ProgressCb) -> None:
     poller = threading.Thread(target=poll, daemon=True)
     poller.start()
     try:
-        snapshot_download(repo)
+        name_, subdir = split_repo(repo)
+        snapshot_download(name_, allow_patterns=_patterns(subdir))
     finally:
         stop.set()
         poller.join(timeout=1)

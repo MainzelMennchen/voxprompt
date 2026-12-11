@@ -236,7 +236,10 @@ class VoxPromptApp(rumps.App):
         # Auto-Modus: Laya (MLX) entscheidet pro Diktat zwischen Bereinigt und Prompt.
         # Geladen wird erst bei Bedarf (bzw. vorab im Hintergrund, wenn Auto aktiv ist).
         laya_cfg = config.get("laya", {})
+        # Lokaler Ordner (model_dir, Entwicklung) oder Hub-Repo (model_repo, verteilte App;
+        # "org/name/unterordner", wird beim ersten Start mit den anderen Modellen geladen).
         self._laya_dir = os.path.expanduser(laya_cfg.get("model_dir", ""))
+        self._laya_repo = "" if self._laya_dir else laya_cfg.get("model_repo", "")
         self._laya_threshold = float(laya_cfg.get("threshold", 0.5))
         self._laya_device = laya_cfg.get("device", "cpu")
         self._laya = None
@@ -381,6 +384,7 @@ class VoxPromptApp(rumps.App):
             self._models_ready = True
             self._missing_models = []
             print("[voxprompt] Modelle geladen", flush=True)
+            threading.Thread(target=self._get_laya, daemon=True).start()
             self._notify("Modelle bereit", "Du kannst jetzt diktieren.")
         except Exception as exc:
             print(f"[voxprompt] Modell-Download fehlgeschlagen: {exc}", flush=True)
@@ -455,14 +459,22 @@ class VoxPromptApp(rumps.App):
         with self._laya_lock:
             if self._laya is not None or self._laya_error is not None:
                 return self._laya
-            if not self._laya_dir:
-                self._laya_error = "kein [laya] model_dir in config.toml"
+            laya_dir = self._laya_dir
+            if not laya_dir and self._laya_repo:
+                try:
+                    laya_dir = models.local_path(self._laya_repo)
+                except Exception:
+                    # Noch nicht heruntergeladen (erster Start): kein Dauerfehler, beim
+                    # nächsten Diktat bzw. nach dem Download erneut versuchen.
+                    return None
+            if not laya_dir:
+                self._laya_error = "kein [laya] model_dir oder model_repo in config.toml"
             else:
                 try:
                     from voxprompt.laya import Laya
 
                     t0 = time.monotonic()
-                    self._laya = Laya(self._laya_dir, device=self._laya_device)
+                    self._laya = Laya(laya_dir, device=self._laya_device)
                     print(f"[voxprompt] Laya geladen ({time.monotonic() - t0:.1f}s)", flush=True)
                 except Exception as exc:
                     self._laya_error = str(exc)
@@ -486,13 +498,13 @@ class VoxPromptApp(rumps.App):
             "target": asdict(target),
             "language": lang,
             "threshold": self._laya_threshold,
-            "model": os.path.basename(self._laya_dir.rstrip("/")) or None,
+            "model": os.path.basename(self._laya_dir.rstrip("/")) or self._laya_repo or None,
             "p_prompt": None,
             "decision": Mode.CLEANUP.value,
         }
         laya = self._get_laya()
         if laya is None:
-            info["error"] = self._laya_error
+            info["error"] = self._laya_error or "Laya noch nicht heruntergeladen"
             return Mode.CLEANUP, "Laya nicht verfügbar", info
         p = laya.p_prompt(target.category, lang, text)
         mode = Mode.PROMPT if p >= self._laya_threshold else Mode.CLEANUP

@@ -9,16 +9,16 @@ primary_language = "de"
 [llm]
 # Bundle: Modelle direkt im Prozess laden, ohne Server.
 llm_backend = "inprocess"
-llm_model = "mlx-community/Qwen3.5-9B-MLX-4bit"
-# Per-Modus-Modelle: InProcessLLM hält immer nur EIN Modell im Speicher und
-# wechselt beim Moduswechsel (entladen + laden, ~10 s einmalig pro Wechsel).
-# Bereinigen: Stock-9B; Prompt: das eigene prompt-tuner-Finetune (HF-Backup).
-cleanup_model = "mlx-community/Qwen3.5-9B-MLX-4bit"
-prompt_model = "MainzelMennchen/prompt-tuner-8b"
-# Request-Parameter für den Prompt-Modus (Werte aus dem Finetune-Training;
-# temperature/timeout ignoriert das inprocess-Backend, max_tokens greift).
-prompt_temperature = 0.2
-prompt_max_tokens = 800
+# Beide Modi laufen auf dem eigenen Gemma-4-E4B-Finetune v2.5 (MLX, 8 Bit, ~8 GB),
+# gleiches Modell für Bereinigen und Prompt -> kein Modellwechsel zwischen den Modi.
+# Wie in der Dev-config: greedy (keine prompt_temperature), es gilt max_tokens unten.
+llm_model = "MainzelMennchen/voxprompt-e4b"
+cleanup_model = "MainzelMennchen/voxprompt-e4b"
+prompt_model = "MainzelMennchen/voxprompt-e4b"
+# Die Trainings-Prompts von v2.4/v2.5, byte-genau (src/voxprompt/prompts/e4b_*).
+system_prompts = "e4b-v24"
+# Trainiert mit dem Standard-Chat-Template, daher kein enable_thinking=false.
+inprocess_disable_thinking = false
 prompt_timeout_seconds = 30
 api_key = ""
 timeout_seconds = 120
@@ -26,6 +26,13 @@ max_tokens = 2000
 disable_thinking = true
 # Kein Server-Management im Bundle (es gibt keinen externen Server).
 manage_server = false
+
+[laya]
+# Eigener Laya-Klassifikator (entscheidet Bereinigt oder Prompt). "org/name/unterordner":
+# nur die MLX-Fassung aus dem Repo laden (~0,7 GB). Fehlt Laya, wird nur bereinigt.
+model_repo = "MainzelMennchen/LayaVoxprompt/mlx"
+threshold = 0.5
+device = "cpu"
 
 [hotkeys]
 push_to_talk = "<alt_r>"
@@ -61,9 +68,5 @@ check_interval_hours = 24
 [logging]
 # Diktat-Protokoll: in der verteilten App aus (enthält alles Diktierte).
 dictation_log = ""
-# Trainingspaare werden NUR geloggt, wenn der Prompt-Modus mit exakt
-# training_source_model gelaufen ist (das schon trainierte Finetune) —
-# Outputs anderer Modelle verunreinigen die Trainingsdaten und bleiben draußen.
-training_log = "~/voxprompt_data/log.jsonl"
-training_log_model = "prompt-tuner-8b-v2"
-training_source_model = "MainzelMennchen/prompt-tuner-8b"
+# Trainingspaare (altes prompt-tuner-Logging): in der verteilten App ebenfalls aus.
+training_log = ""
