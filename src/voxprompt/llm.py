@@ -222,6 +222,21 @@ class LLMClient:
         self.close()
 
 
+def _cached_path(model_id: str) -> str:
+    """Lokaler Ordner eines schon geladenen Hub-Modells, sonst die ID selbst.
+
+    mlx_lm.load(<Repo-ID>) fragt bei jedem Laden online nach der neuesten Fassung. Mit dem
+    lokalen Pfad läuft das Laden ohne Netz und ohne Anfrage an Hugging Face, und eine
+    geänderte Modellkarte im Repo kann das Laden nicht stören.
+    """
+    from voxprompt import models
+
+    try:
+        return models.local_path(model_id)
+    except Exception:
+        return model_id
+
+
 class InProcessLLM:
     """LLM-Backend ohne Server: lädt Modelle über mlx_lm direkt in den Prozess.
 
@@ -272,7 +287,7 @@ class InProcessLLM:
             self._unload()
         from mlx_lm import load  # Import hier, damit der App-Start nicht wartet
 
-        self._model, self._tokenizer = load(model_id)
+        self._model, self._tokenizer = load(_cached_path(model_id))
         self._loaded_id = model_id
 
     def _unload(self) -> None:

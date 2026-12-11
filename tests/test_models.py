@@ -140,3 +140,46 @@ def test_bundle_config_laedt_e4b_und_laya() -> None:
     }
     assert cfg["llm"]["system_prompts"] == "e4b-v24"
     assert cfg["logging"]["dictation_log"] == "" and cfg["logging"]["training_log"] == ""
+
+
+def test_local_path_nimmt_aeltere_vollstaendige_fassung(tmp_path, monkeypatch) -> None:
+    """Zeigt "main" auf eine Fassung ohne den Unterordner, gilt die geladene ältere."""
+    repo_dir = tmp_path / "models--org--laya"
+    alt = repo_dir / "snapshots" / "alt" / "mlx"
+    alt.mkdir(parents=True)
+    (alt / "weights.safetensors").write_text("x")
+    (alt / "config.json").write_text("{}")
+    neu = repo_dir / "snapshots" / "neu"               # neuere Fassung, nur README geladen
+    (neu / "mlx").mkdir(parents=True)
+    (neu / "mlx" / "README.md").write_text("x")
+    (repo_dir / "refs").mkdir()
+    (repo_dir / "refs" / "main").write_text("neu")
+    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
+
+    def kein_treffer(*_a, **_k):
+        raise FileNotFoundError("nicht im Cache")
+
+    monkeypatch.setattr(models, "snapshot_download", kein_treffer)
+    assert models.local_path("org/laya/mlx") == str(alt)
+    assert models.is_cached("org/laya/mlx") is True
+    assert models.is_cached("org/anderes/mlx") is False
+
+
+def test_nur_readme_gilt_nicht_als_vorhanden(tmp_path, monkeypatch) -> None:
+    """Eine Fassung mit nur README.md (geänderte Modellkarte) darf keinen Download verhindern."""
+    snap = tmp_path / "models--org--llm" / "snapshots" / "abc"
+    snap.mkdir(parents=True)
+    (snap / "README.md").write_text("x")
+    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
+    monkeypatch.setattr(models, "snapshot_download",
+                        lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
+    assert models.is_cached("org/llm") is False
+
+    # Aufgeteilte Gewichte: erst mit allen Teilen vollständig.
+    (snap / "config.json").write_text("{}")
+    (snap / "model.safetensors.index.json").write_text(
+        '{"weight_map": {"a": "model-1.safetensors", "b": "model-2.safetensors"}}')
+    (snap / "model-1.safetensors").write_text("x")
+    assert models.is_cached("org/llm") is False
+    (snap / "model-2.safetensors").write_text("x")
+    assert models.is_cached("org/llm") is True

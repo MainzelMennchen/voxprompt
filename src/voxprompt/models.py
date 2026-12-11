@@ -79,8 +79,52 @@ def local_path(spec: str) -> str:
     if is_local_path(spec):
         return os.path.expanduser(spec)
     repo, subdir = split_repo(spec)
-    root = snapshot_download(repo, allow_patterns=_patterns(subdir), local_files_only=True)
+    try:
+        root = snapshot_download(repo, allow_patterns=_patterns(subdir), local_files_only=True)
+    except Exception:
+        # Der Cache-Zeiger "main" kann auf eine neuere Fassung des Repos zeigen, zu der
+        # (noch) nichts geladen ist, z. B. nach einer geänderten Modellkarte. Dann eine
+        # bereits vollständig geladene ältere Fassung nehmen statt erneut zu laden.
+        root = _cached_snapshot_with(repo, subdir)
+        if root is None:
+            raise
     return os.path.join(root, subdir) if subdir else root
+
+
+def _cached_snapshot_with(repo: str, subdir: str) -> str | None:
+    """Neueste Fassung im Cache, die den Unterordner (bzw. überhaupt Dateien) enthält."""
+    snaps = os.path.join(_repo_cache_dir(repo), "snapshots")
+    if not os.path.isdir(snaps):
+        return None
+    found = []
+    for name in os.listdir(snaps):
+        target = os.path.join(snaps, name, subdir) if subdir else os.path.join(snaps, name)
+        if _looks_complete(target):
+            found.append((os.path.getmtime(os.path.join(snaps, name)), os.path.join(snaps, name)))
+    return max(found)[1] if found else None
+
+
+def _looks_complete(model_dir: str) -> bool:
+    """Ein Modellordner gilt als vollständig mit config.json und allen Gewichten.
+
+    Bei aufgeteilten Gewichten (model.safetensors.index.json) müssen alle Teile da sein,
+    sonst reicht eine *.safetensors- oder *.npz-Datei (Whisper). Ein Ordner mit nur
+    README oder LICENSE (geänderte Modellkarte) zählt nicht.
+    """
+    import json
+
+    if not os.path.isfile(os.path.join(model_dir, "config.json")):
+        return False
+    index = os.path.join(model_dir, "model.safetensors.index.json")
+    if os.path.isfile(index):
+        try:
+            with open(index, encoding="utf-8") as f:
+                shards = set(json.load(f)["weight_map"].values())
+        except (OSError, ValueError, KeyError):
+            return False
+        return all(os.path.isfile(os.path.join(model_dir, s)) for s in shards)
+    return any(n.endswith((".safetensors", ".npz")) and os.path.isfile(os.path.join(model_dir, n))
+               for n in os.listdir(model_dir))
 
 
 def is_local_path(repo: str) -> bool:

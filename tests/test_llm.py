@@ -210,3 +210,13 @@ def test_inprocess_disable_thinking_eigener_schalter() -> None:
     # eigener Schalter hat Vorrang (E4B-Finetune: Trainingsformat mit <|think|>-Marker)
     cfg = {"llm": {"disable_thinking": True, "inprocess_disable_thinking": False}}
     assert InProcessLLM.from_config(cfg).disable_thinking is False
+
+
+def test_inprocess_laedt_aus_dem_cache_statt_online(monkeypatch, tmp_path) -> None:
+    """Liegt das Modell im Cache, bekommt mlx_lm den lokalen Pfad, sonst die Repo-ID."""
+    from voxprompt import llm as llm_mod
+    from voxprompt import models
+
+    monkeypatch.setattr(models, "local_path", lambda spec: str(tmp_path) if spec == "org/da" else (_ for _ in ()).throw(FileNotFoundError()))
+    assert llm_mod._cached_path("org/da") == str(tmp_path)
+    assert llm_mod._cached_path("org/fehlt") == "org/fehlt"
