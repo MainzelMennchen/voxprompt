@@ -220,6 +220,11 @@ the same license and publish the source code.
 icon are not licensed for use by forks; please publish modified versions under
 a different name and icon.
 
+**Third-party code:** `src/voxprompt/laya.py` contains code ported from
+[Laya](https://github.com/NandhaKishorM/laya) by Convai Innovations, licensed under the
+Apache License 2.0 ([LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt)). The licenses of all
+libraries bundled with the app are shown in the app menu under "Lizenzen …".
+
 **Models:** the models are downloaded separately and have their own licenses.
 The VoxPrompt models (the fine-tuned Gemma 4 E4B and the Laya decision model)
 and their training data are licensed under
@@ -227,3 +232,8 @@ and their training data are licensed under
 use, study and fine-tune them further, but not commercially, and derived models
 must keep the same license. Commercial licenses on request. Whisper and the base
 models keep their original licenses.
+
+**Additional permission for app users:** using the VoxPrompt models inside the official
+VoxPrompt app, or inside a non-commercial fork of it, is allowed for any purpose, including
+at work (for example dictating business emails or prompts). This does not allow selling the
+models, sublicensing them, or building them into other commercial products or services.

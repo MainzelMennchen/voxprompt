@@ -33,6 +33,11 @@ if [[ ! -f "$LIBDIR/mlx/lib/mlx.metallib" ]]; then
 fi
 echo "    mlx kopiert nach $LIBDIR/mlx (metallib vorhanden)."
 
+# Lizenztexte aller mitgelieferten Pakete (MIT/BSD/Apache/LGPL verlangen das bei der
+# Weitergabe als Programm). Liegt in Resources, das Menü „Lizenzen …" öffnet sie.
+echo "==> Erzeuge THIRD_PARTY_NOTICES.txt ..."
+uv run python scripts/third_party_notices.py dist/voxprompt.app
+
 echo
 echo "==> Fertig: $ROOT/dist/voxprompt.app"
 du -sh dist/voxprompt.app 2>/dev/null || true

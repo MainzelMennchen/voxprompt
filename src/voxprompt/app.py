@@ -17,6 +17,7 @@ import gc
 import os
 import queue
 import signal
+import subprocess
 import threading
 import time
 import tomllib
@@ -64,6 +65,10 @@ RESULT_LABELS: dict[Mode, str] = {
     Mode.CLEANUP: "Bereinigt",
     Mode.PROMPT: "Prompt",
 }
+
+
+# Lizenz der App (GPLv3) und der Modelle, für den Menüpunkt „Lizenzen …" außerhalb des Bundles.
+LICENSE_URL = "https://github.com/MainzelMennchen/voxprompt#license"
 
 
 def _resource_dir() -> Path | None:
@@ -296,7 +301,8 @@ class VoxPromptApp(rumps.App):
         menu = [self._language_items[l] for l in LANGUAGE_LABELS] + [None]
         if self._update_item is not None:
             menu.append(self._update_item)
-        menu += [self._login_item, None, rumps.MenuItem("Quit", callback=self._on_quit)]
+        menu += [self._login_item, rumps.MenuItem("Lizenzen …", callback=self._on_licenses),
+                 None, rumps.MenuItem("Quit", callback=self._on_quit)]
         self.menu = menu
         self._sync_login_item()
 
@@ -359,6 +365,15 @@ class VoxPromptApp(rumps.App):
             self._idle_timer.start()
         self._register_exit_hooks()
         super().run()
+
+    def _on_licenses(self, _sender=None) -> None:
+        """Zeigt die Lizenzen: im Bundle die THIRD_PARTY_NOTICES.txt, sonst die Lizenz im Repo."""
+        res = _resource_dir()
+        notices = res / "THIRD_PARTY_NOTICES.txt" if res is not None else None
+        if notices is not None and notices.is_file():
+            subprocess.Popen(["open", "-e", str(notices)])
+        else:
+            webbrowser.open(LICENSE_URL)
 
     # --- First-Run: Modelle laden ---
 

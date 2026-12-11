@@ -18,6 +18,12 @@ nur auf ~1e-3 genau, über die 22 Encoder-Schichten weicht das Ergebnis dann um 
 0,85 Logit vom Original ab. Auf der CPU stimmt es auf 3e-4 (gemessen an 341 Testdiktaten,
 voxprompt-laya-data reference.jsonl) bei ~60 ms pro Diktat, und die GPU bleibt für
 Whisper und das Sprachmodell frei.
+
+Herkunft: Modellaufbau und Entscheidungskopf (u. a. der Aufbau von Frage, [MASK]-Markern
+und Optionen, vgl. `laya.common.build_head`) sind aus Laya von Convai Innovations
+übertragen, https://github.com/NandhaKishorM/laya, lizenziert unter der Apache License 2.0
+(Text: LICENSES/Apache-2.0.txt). Geändert: Neuimplementierung in MLX, nur Inferenz.
+Der übrige Code dieser Datei steht wie die App unter der GPLv3.
 """
 
 from __future__ import annotations
