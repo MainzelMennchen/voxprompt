@@ -85,7 +85,7 @@ an); das App-Icon (`.icns`) landet später im `.app`-Bundle.
 **Anzeige an der Notch:** Weil die Menüleiste in Vollbild-Apps (z. B. dem Terminal)
 ausgeblendet ist, zeigt voxprompt den Status zusätzlich an der Notch, mit denselben
 Symbolen. Beim Drücken der Taste klappt sie kurz auf („Aufnahme“), danach zeigt sie
-Dauer, Verarbeitungsschritt und schließlich einen Haken bei „Text bereit · ⌘V“.
+Dauer, beim Verarbeiten drei pulsierende Punkte und schließlich einen Haken bei „Text bereit · ⌘V“.
 Mit ⌘V (oder automatischem Einfügen) zieht sie sich zurück. Ohne Notch erscheint sie
 oben in der Mitte. Abschalten: `[output] notch = false`. Vorschau ohne Diktat:
 `uv run python scripts/notch_demo.py`.

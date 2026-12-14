@@ -5,7 +5,7 @@ Zeigt den Diktat-Status dort, wo man ihn auch bei ausgeblendeter Menüleiste sie
 
     Taste gedrückt      -> klappt kurz auf ("Aufnahme"), dann kompakt: links das
                            Aufnahme-Symbol, rechts roter Punkt + Dauer
-    Verarbeitung        -> kompakt: Denkwolke + Phase ("Bereinige …")
+    Verarbeitung        -> kompakt: Denkwolke + drei pulsierende Punkte (kein Text)
     fertig              -> klappt kurz auf mit Haken ("Text bereit · ⌘V"), dann
                            kompakt: Haken + "⌘V"
     ⌘V gedrückt         -> zieht sich in die Notch zurück und verschwindet
@@ -35,15 +35,8 @@ WING = 92              # Breite links und rechts neben der Notch (kompakt)
 EXPANDED_EXTRA_H = 46  # so weit klappt die Form unter die Notch auf
 EXPANDED_MIN_W = 320
 FALLBACK_NOTCH_H = 32  # Höhe der Form ohne Notch
-
-PHASE_LABELS = {
-    "transcribing": "Erkenne…",
-    "deciding": "Ordne ein…",
-    "cleaning": "Bereinige…",
-    "prompting": "Formuliere…",
-    "raw_done": "Fertig",
-}
-
+DOT_S, DOT_GAP = 5, 4  # "arbeitet"-Punkte (Durchmesser, Abstand)
+DOTS_W = 3 * DOT_S + 2 * DOT_GAP
 
 @dataclass(frozen=True)
 class IslandState:
@@ -93,8 +86,8 @@ class IslandModel:
                                    "Aufnahme", f"{secs // 60}:{secs % 60:02d}")
             self._rec_start = None
             if phase:
-                return IslandState("processing", False, "Verarbeite",
-                                   PHASE_LABELS.get(phase, "Verarbeite…"))
+                # Bewusst ohne Text: rechts laufen nur drei Punkte (siehe NotchIsland).
+                return IslandState("processing", False, "Verarbeite")
             if self._result is None:
                 return HIDDEN
             kind, at, title, detail = self._result
@@ -171,11 +164,12 @@ class NotchIsland:
     def __init__(self, icon_paths: dict[str, str | None]) -> None:
         import AppKit
         import objc
-        from Quartz import CABasicAnimation, CAMediaTimingFunction
+        from Quartz import CABasicAnimation, CACurrentMediaTime, CAMediaTimingFunction
 
         self._AppKit = AppKit
         self._CABasicAnimation = CABasicAnimation
         self._CAMediaTimingFunction = CAMediaTimingFunction
+        self._CACurrentMediaTime = CACurrentMediaTime
         self._shown_key: tuple | None = None
         self._screen_key: tuple | None = None
 
@@ -241,6 +235,20 @@ class NotchIsland:
         self._dot.layer().setBackgroundColor_(AppKit.NSColor.systemRedColor().CGColor())
         self._dot.layer().setCornerRadius_(4)
         self._island.addSubview_(self._dot)
+
+        # "Arbeitet": drei Punkte, die nacheinander aufleuchten (statt Phasentext).
+        self._dots = AppKit.NSView.alloc().initWithFrame_(
+            AppKit.NSMakeRect(0, 0, DOTS_W, DOT_S))
+        self._dots.setWantsLayer_(True)
+        for i in range(3):
+            d = AppKit.NSView.alloc().initWithFrame_(
+                AppKit.NSMakeRect(i * (DOT_S + DOT_GAP), 0, DOT_S, DOT_S))
+            d.setWantsLayer_(True)
+            d.layer().setBackgroundColor_(white.CGColor())
+            d.layer().setCornerRadius_(DOT_S / 2)
+            d.layer().setOpacity_(0.3)
+            self._dots.addSubview_(d)
+        self._island.addSubview_(self._dots)
 
         self._rects: dict[str, Rect] = {}
         self._origin = (0.0, 0.0)
@@ -339,8 +347,9 @@ class NotchIsland:
             title_f = AppKit.NSMakeRect(18 + icon_s + 10, (band - 20) / 2, w * 0.45, 20)
             detail_f = AppKit.NSMakeRect(w * 0.45, (band - 18) / 2, w * 0.55 - 20, 18)
             dot_f = AppKit.NSMakeRect(w - 20 - 8, band - 14, 8, 8)
+            dots_f = AppKit.NSMakeRect(w - 20 - DOTS_W, (band - DOT_S) / 2, DOTS_W, DOT_S)
             radius = 22
-            title_alpha, dot_alpha = 1.0, 0.0
+            title_alpha, dot_alpha, dots_alpha = 1.0, 0.0, 0.0
         else:
             # Kompakt: Symbol im linken Flügel, Detail im rechten (die Mitte ist die Kamera).
             wing = (w - notch_w) / 2 if self._has_notch else w / 2
@@ -352,8 +361,12 @@ class NotchIsland:
             dx = 22 if show_dot else 6
             detail_f = AppKit.NSMakeRect(right_x + dx, (h - 18) / 2, wing - dx - 12, 18)
             title_f = AppKit.NSMakeRect(icon_f.origin.x, -30, 10, 20)  # ausgeblendet
+            # Punkte spiegelbildlich zum Symbol links: mittig im rechten Flügel.
+            dots_f = AppKit.NSMakeRect(right_x + (wing - DOTS_W) / 2 - 4, (h - DOT_S) / 2,
+                                       DOTS_W, DOT_S)
             radius = min(12.0, h / 2)
             title_alpha, dot_alpha = 0.0, 1.0 if show_dot else 0.0
+            dots_alpha = 1.0 if state.kind == "processing" else 0.0
         content_alpha = 0.0 if hidden else 1.0
 
         if not hidden:
@@ -366,6 +379,8 @@ class NotchIsland:
             target(self._title).setFrame_(title_f)
             target(self._detail).setFrame_(detail_f)
             target(self._dot).setFrame_(dot_f)
+            target(self._dots).setFrame_(dots_f)
+            target(self._dots).setAlphaValue_(content_alpha * dots_alpha)
             target(self._icon).setAlphaValue_(content_alpha)
             target(self._title).setAlphaValue_(content_alpha * title_alpha)
             target(self._detail).setAlphaValue_(content_alpha)
@@ -380,6 +395,7 @@ class NotchIsland:
                 self._panel.orderOut_(None)
 
         self._pulse(state.kind == "recording")
+        self._wave(state.kind == "processing")
         if not animate:
             change()
             if hidden:
@@ -411,6 +427,25 @@ class NotchIsland:
                 layer.addAnimation_forKey_(a, "puls")
         else:
             layer.removeAnimationForKey_("puls")
+
+    def _wave(self, on: bool) -> None:
+        """Die drei Punkte leuchten nacheinander auf (Welle von links nach rechts)."""
+        start = self._CACurrentMediaTime()
+        for i, d in enumerate(self._dots.subviews()):
+            layer = d.layer()
+            if not on:
+                layer.removeAnimationForKey_("welle")
+            elif layer.animationForKey_("welle") is None:
+                a = self._CABasicAnimation.animationWithKeyPath_("opacity")
+                a.setFromValue_(0.3)
+                a.setToValue_(1.0)
+                a.setDuration_(0.45)
+                a.setAutoreverses_(True)
+                a.setRepeatCount_(1e9)
+                a.setBeginTime_(start + i * 0.18)
+                a.setFillMode_("backwards")
+                a.setTimingFunction_(self._CAMediaTimingFunction.functionWithName_("easeInEaseOut"))
+                layer.addAnimation_forKey_(a, "welle")
 
 
 _PANEL_CLASS = None

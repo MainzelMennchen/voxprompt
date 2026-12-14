@@ -26,11 +26,12 @@ def test_aufnahme_klappt_kurz_auf_und_wird_dann_kompakt() -> None:
     assert (s.kind, s.expanded, s.detail) == ("recording", False, "1:05")
 
 
-def test_verarbeitung_zeigt_phase() -> None:
+def test_verarbeitung_kompakt_und_ohne_text() -> None:
+    """Rechts neben der Notch steht beim Verarbeiten kein Text (nur die Punkte)."""
     m = IslandModel()
-    s = m.state(1.0, recording=False, phase="cleaning")
-    assert (s.kind, s.expanded, s.detail) == ("processing", False, "Bereinige…")
-    assert m.state(1.0, recording=False, phase="unbekannt").detail == "Verarbeite…"
+    for phase in ("transcribing", "deciding", "cleaning", "prompting"):
+        s = m.state(1.0, recording=False, phase=phase)
+        assert (s.kind, s.expanded, s.detail) == ("processing", False, "")
 
 
 def test_fertig_haken_aufgeklappt_dann_kompakt_bis_einfuegen() -> None:
@@ -192,13 +193,13 @@ def test_auto_paste_zaehlt_als_eingefuegt(vox, monkeypatch, tmp_path) -> None:
     assert v._island_model.state(later, recording=False).kind == "hidden"
 
 
-def test_ui_timer_rendert_phase(vox, _keine_notch_fenster) -> None:
+def test_ui_timer_rendert_verarbeitung(vox, _keine_notch_fenster) -> None:
     v = vox()
     v._processing_phase = ProcessingPhase.PROMPTING
     v._refresh_ui(None)
     island = _keine_notch_fenster.instances[-1]
     assert island.icon_paths is v._icons  # gleiche Symbole wie in der Menüleiste
-    assert island.states[-1].detail == "Formuliere…"
+    assert island.states[-1].kind == "processing"
 
 
 def test_abschaltbar_per_config(vox, _keine_notch_fenster) -> None:
@@ -235,13 +236,17 @@ def test_echte_anzeige_rendert_alle_zustaende(monkeypatch) -> None:
         for state in (
             notch.IslandState("recording", True, "Aufnahme", "0:01"),
             notch.IslandState("recording", False, "Aufnahme", "0:02"),
-            notch.IslandState("processing", False, "Verarbeite", "Bereinige…"),
+            notch.IslandState("processing", False, "Verarbeite"),
             notch.IslandState("done", True, "Text bereit", "⌘V"),
             notch.IslandState("raw", False, "Rohtext bereit", "⌘V"),
             notch.IslandState("nothing", True, "Verworfen"),
             notch.HIDDEN,
         ):
             island.render(state)
+        island.render(notch.IslandState("processing", False, "Verarbeite"))
+        assert all(d.layer().animationForKey_("welle") for d in island._dots.subviews())
+        island.render(notch.HIDDEN)
+        assert not any(d.layer().animationForKey_("welle") for d in island._dots.subviews())
         assert not island._panel.canBecomeKeyWindow()  # nimmt nie den Fokus
         assert island._panel.ignoresMouseEvents()
     finally:

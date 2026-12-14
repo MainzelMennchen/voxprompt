@@ -84,8 +84,8 @@ the app icon (`.icns`) later goes into the `.app` bundle.
 
 **Notch indicator:** since the menu bar is hidden in full-screen apps (e.g. Terminal),
 voxprompt also shows its status at the notch, using the same symbols. It expands
-briefly when you press the key ("Aufnahme"), then shows the duration, the processing
-step and finally a check mark with "Text bereit · ⌘V". Pressing ⌘V (or auto-paste)
+briefly when you press the key ("Aufnahme"), then shows the duration, three pulsing dots
+while processing and finally a check mark with "Text bereit · ⌘V". Pressing ⌘V (or auto-paste)
 retracts it. Without a notch it appears at the top center. Turn it off with
 `[output] notch = false`. Preview without dictating: `uv run python scripts/notch_demo.py`.
 
