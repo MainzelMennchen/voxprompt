@@ -158,6 +158,10 @@ max_recording_seconds = 120
 # Wenn true: Ergebnis zusätzlich per simuliertem Cmd+V einfügen (Schritt 7).
 # Braucht die macOS-Berechtigung "Bedienungshilfen".
 auto_paste = false
+# Statusanzeige an der Notch: sichtbar auch, wenn die Menüleiste ausgeblendet ist
+# (Vollbild, Terminal). Klappt bei Aufnahme kurz auf, zeigt die Verarbeitung und
+# einen Haken, wenn der Text bereit ist; ⌘V blendet sie aus.
+notch = true
 
 [updates]
 # Update-Hinweis (Option 1): prüft das neueste GitHub-Release gegen die laufende

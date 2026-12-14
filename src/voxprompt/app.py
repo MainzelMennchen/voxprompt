@@ -27,7 +27,7 @@ from pathlib import Path
 
 import rumps
 
-from voxprompt import __version__, audio, context, datalog, dictlog, login_item, models, modes, output, transcribe, updates
+from voxprompt import __version__, audio, context, datalog, dictlog, login_item, models, modes, notch, output, transcribe, updates
 from voxprompt.audio import Recorder
 from voxprompt.hotkeys import HotkeyListener
 from voxprompt.llm import LLMError, create_llm
@@ -147,6 +147,12 @@ class VoxPromptApp(rumps.App):
             audio_cfg.get("max_recording_seconds", DEFAULT_MAX_RECORDING_SECONDS)
         )
         self._auto_paste = bool(output_cfg.get("auto_paste", False))
+        # Statusanzeige an der Notch (sichtbar auch bei ausgeblendeter Menüleiste).
+        # Das Fenster entsteht erst im UI-Timer (Main-Thread); False = abgeschaltet.
+        self._island_model = notch.IslandModel()
+        self._island: "notch.NotchIsland | None | bool" = (
+            None if output_cfg.get("notch", True) else False
+        )
 
         # Nachbearbeitung: LLM-Backend (endpoint|inprocess) + aktiver Modus.
         self._llm = create_llm(config)
@@ -333,6 +339,8 @@ class VoxPromptApp(rumps.App):
         ):
             if spec := hotkeys.get(key, default):
                 combos[spec] = callback
+        # ⌘V beobachten (nicht abfangen): blendet "Text bereit" an der Notch aus.
+        combos.setdefault("<cmd>+v", self._on_paste_key)
 
         self._recorder = Recorder()
         # Zähler statt Flag: bei zwei kurz aufeinanderfolgenden Diktaten würde der
@@ -927,6 +935,7 @@ class VoxPromptApp(rumps.App):
                 rec["status"] = "silence"
                 print("[voxprompt] Stille erkannt — übersprungen", flush=True)
                 self._notify("Stille", "Keine Sprache erkannt — nichts transkribiert.")
+                self._island_note("Keine Sprache erkannt")
                 return
             rec["audio"] = self._dictlog.keep_audio(wav_path, rec_id)
 
@@ -945,6 +954,7 @@ class VoxPromptApp(rumps.App):
                 if not (isinstance(exc, FileNotFoundError)
                         and self._recheck_models("nichts transkribiert")):
                     self._notify("Transkription fehlgeschlagen", str(exc))
+                self._island_note("Nichts transkribiert")
                 return
             timings["transcribe_s"] = round(time.monotonic() - t0, 2)
             rec["transcript"] = raw
@@ -954,6 +964,7 @@ class VoxPromptApp(rumps.App):
                 rec["status"] = "hallucination"
                 print(f"[voxprompt] verworfen (Halluzination/leer): {raw!r}", flush=True)
                 self._notify("Verworfen", "Unsicheres oder leeres Transkript verworfen.")
+                self._island_note("Verworfen")
                 return
 
             # 3b. Auto-Modus: Laya wählt Bereinigt oder Prompt (Ziel-App + Sprache + Text).
@@ -993,6 +1004,7 @@ class VoxPromptApp(rumps.App):
                 )
                 rec["status"] = "ok"
                 title = f"Text bereit{auto_label} – einfügen mit ⌘V"
+                kind = "done"
                 if (
                     mode == Mode.PROMPT
                     and self._training_source_model
@@ -1010,16 +1022,18 @@ class VoxPromptApp(rumps.App):
                     self._notify("LLM nicht verfügbar – Rohtext kopiert", str(exc))
                 final = raw
                 title = f"Rohtext bereit{auto_label} – einfügen mit ⌘V"
+                kind = "raw"
             except Exception as exc:
                 rec.update(status="error", error=str(exc))
                 print(f"[voxprompt] Nachbearbeitung fehlgeschlagen: {exc}", flush=True)
                 self._notify("Nachbearbeitung fehlgeschlagen", str(exc))
+                self._island_note("Fehler")
                 return
             timings["llm_s"] = round(time.monotonic() - t0, 2)
             rec["output"] = final
 
             # 5. Ausgabe.
-            self._deliver(final, title, mode)
+            self._deliver(final, title, mode, kind)
             if mode in (Mode.CLEANUP, Mode.PROMPT):
                 self._last = {
                     "id": rec_id, "transcript": raw, "language": language,
@@ -1035,19 +1049,58 @@ class VoxPromptApp(rumps.App):
             with contextlib.suppress(OSError):
                 os.unlink(wav_path)
 
-    def _deliver(self, text: str, title: str, mode: Mode) -> None:
-        """Text in die Zwischenablage; optional Auto-Paste; Notification."""
+    def _deliver(self, text: str, title: str, mode: Mode, kind: str = "done") -> None:
+        """Text in die Zwischenablage; optional Auto-Paste; Notification.
+
+        kind: "done" (Haken an der Notch) oder "raw" (Rohtext, LLM ausgefallen).
+        """
         output.to_clipboard(text)
         print(f"[voxprompt] Ergebnis ({mode.value}) in Zwischenablage: {text}", flush=True)
+        self._island_model.result(
+            kind, time.monotonic(), "Rohtext bereit" if kind == "raw" else "Text bereit", "⌘V"
+        )
         if self._auto_paste:
             try:
                 output.paste()
+                self._island_model.pasted(time.monotonic())
                 print("[voxprompt] auto-paste ausgeführt", flush=True)
             except Exception as exc:
                 print(f"[voxprompt] Auto-Paste fehlgeschlagen: {exc}", flush=True)
                 self._notify("Auto-Paste fehlgeschlagen", f"{exc} (Text liegt in der Zwischenablage)")
         preview = text if len(text) <= 80 else text[:77] + "…"
         self._notify(title, preview)
+
+    def _island_note(self, title: str) -> None:
+        """Kurzer Hinweis an der Notch, wenn ein Diktat nichts ergeben hat."""
+        self._island_model.result("nothing", time.monotonic(), title)
+
+    def _on_paste_key(self) -> None:
+        """⌘V wurde gedrückt (Hotkey-Worker-Thread): Hinweis an der Notch ausblenden."""
+        self._island_model.pasted(time.monotonic())
+
+    def _render_island(self) -> None:
+        """Notch-Anzeige nachführen (Main-Thread, aus _refresh_ui)."""
+        if self._island is False:
+            return
+        if self._island is None:
+            try:
+                self._island = notch.NotchIsland(self._icons)
+            except Exception as exc:  # Anzeige ist Zugabe: nie die App mitreißen
+                print(f"[voxprompt] Notch-Anzeige nicht verfügbar: {exc}", flush=True)
+                self._island = False
+                return
+        phase = self._processing_phase
+        state = self._island_model.state(
+            time.monotonic(),
+            recording=self._recorder.is_recording,
+            rec_seconds=self._recorder.recording_seconds,
+            phase=phase.value if phase else ("transcribing" if self._processing else None),
+        )
+        try:
+            self._island.render(state)
+        except Exception as exc:
+            print(f"[voxprompt] Notch-Anzeige abgeschaltet: {exc}", flush=True)
+            self._island = False
 
     # --- Update-Hinweis (Option 1: melden, kein Self-Update) ---
 
@@ -1132,6 +1185,7 @@ class VoxPromptApp(rumps.App):
             self.icon = want_icon
             self.title = desired
 
+        self._render_island()
         self._sync_language_menu()
         self._sync_update_item()
         self._drain_notifications()

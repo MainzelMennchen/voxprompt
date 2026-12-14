@@ -1,0 +1,248 @@
+"""Tests für die Statusanzeige an der Notch (Modell, Geometrie, App-Anbindung)."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from voxprompt import app as app_mod
+from voxprompt import notch
+from voxprompt.modes import Mode, ProcessingPhase
+from voxprompt.notch import IslandModel, Rect, island_rects
+
+# --- Modell: was wann zu sehen ist ---
+
+
+def test_ruhe_ist_unsichtbar() -> None:
+    assert IslandModel().state(0.0, recording=False).kind == "hidden"
+
+
+def test_aufnahme_klappt_kurz_auf_und_wird_dann_kompakt() -> None:
+    m = IslandModel()
+    s = m.state(10.0, recording=True, rec_seconds=0.1)
+    assert (s.kind, s.expanded, s.title) == ("recording", True, "Aufnahme")
+    s = m.state(10.0 + notch.INTRO_S + 0.1, recording=True, rec_seconds=65.4)
+    assert (s.kind, s.expanded, s.detail) == ("recording", False, "1:05")
+
+
+def test_verarbeitung_zeigt_phase() -> None:
+    m = IslandModel()
+    s = m.state(1.0, recording=False, phase="cleaning")
+    assert (s.kind, s.expanded, s.detail) == ("processing", False, "Bereinige…")
+    assert m.state(1.0, recording=False, phase="unbekannt").detail == "Verarbeite…"
+
+
+def test_fertig_haken_aufgeklappt_dann_kompakt_bis_einfuegen() -> None:
+    m = IslandModel()
+    m.result("done", 100.0, "Text bereit", "⌘V")
+    s = m.state(100.1, recording=False)
+    assert (s.kind, s.expanded, s.title, s.detail) == ("done", True, "Text bereit", "⌘V")
+    s = m.state(100.0 + notch.DONE_EXPANDED_S + 0.1, recording=False)
+    assert (s.kind, s.expanded) == ("done", False)
+    m.pasted(105.0)
+    assert m.state(105.0, recording=False).kind == "hidden"
+
+
+def test_schnelles_einfuegen_zeigt_haken_noch_kurz() -> None:
+    """⌘V (oder Auto-Paste) direkt nach dem Ergebnis: der Haken blitzt trotzdem auf."""
+    m = IslandModel()
+    m.result("done", 100.0, "Text bereit", "⌘V")
+    m.pasted(100.05)
+    s = m.state(100.1, recording=False)
+    assert (s.kind, s.expanded, s.detail) == ("done", True, "")
+    assert m.state(100.0 + notch.MIN_CHECK_S, recording=False).kind == "hidden"
+
+
+def test_ohne_einfuegen_verschwindet_hinweis_nach_timeout() -> None:
+    m = IslandModel()
+    m.result("raw", 0.0, "Rohtext bereit", "⌘V")
+    assert m.state(notch.DONE_TIMEOUT_S - 1, recording=False).kind == "raw"
+    assert m.state(notch.DONE_TIMEOUT_S, recording=False).kind == "hidden"
+
+
+def test_einfuegen_vor_dem_ergebnis_zaehlt_nicht() -> None:
+    m = IslandModel()
+    m.pasted(5.0)  # altes ⌘V, kein Ergebnis da
+    m.result("done", 6.0, "Text bereit", "⌘V")
+    assert m.state(6.0 + notch.MIN_CHECK_S + 0.5, recording=False).kind == "done"
+
+
+def test_nichts_erkannt_blendet_sich_selbst_aus() -> None:
+    m = IslandModel()
+    m.result("nothing", 0.0, "Keine Sprache erkannt")
+    assert m.state(0.5, recording=False).kind == "nothing"
+    assert m.state(notch.NOTHING_S, recording=False).kind == "hidden"
+
+
+def test_neue_aufnahme_verdraengt_alten_hinweis() -> None:
+    m = IslandModel()
+    m.result("done", 0.0, "Text bereit", "⌘V")
+    assert m.state(3.0, recording=True).kind == "recording"
+    assert m.state(4.0, recording=False).kind == "hidden"
+
+
+def test_zweite_aufnahme_klappt_wieder_auf() -> None:
+    m = IslandModel()
+    m.state(0.0, recording=True)
+    m.state(5.0, recording=False)
+    assert m.state(6.0, recording=True).expanded
+
+
+# --- Geometrie ---
+
+
+def test_rechtecke_mit_notch() -> None:
+    screen = Rect(0, 0, 1512, 982)
+    r = island_rects(screen, 185, 32)
+    assert r["hidden"] == Rect(663.5, 950, 185, 32)  # genau die Notch
+    for name in ("compact", "expanded"):
+        rect = r[name]
+        assert rect.y + rect.h == 982               # oben bündig
+        assert rect.x + rect.w / 2 == 756           # mittig
+    assert r["compact"].w == 185 + 2 * notch.WING
+    assert r["compact"].h == 32
+    assert r["expanded"].h == 32 + notch.EXPANDED_EXTRA_H
+    assert r["expanded"].w > r["compact"].w
+
+
+def test_rechtecke_ohne_notch_und_zweiter_bildschirm() -> None:
+    screen = Rect(1512, -200, 1920, 1080)  # externer Monitor rechts daneben
+    r = island_rects(screen, 0, 0)
+    assert r["hidden"].w == 0
+    assert r["compact"].h == notch.FALLBACK_NOTCH_H
+    assert r["compact"].x + r["compact"].w / 2 == 1512 + 960
+    assert r["compact"].y + r["compact"].h == 880
+
+
+# --- App-Anbindung ---
+
+
+@pytest.fixture
+def vox(monkeypatch):
+    def make(output: dict | None = None):
+        monkeypatch.setattr(app_mod, "_load_config", lambda: {
+            "llm": {"llm_backend": "endpoint"}, "output": output or {},
+        })
+        monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
+        monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
+        monkeypatch.setattr(app_mod.output, "to_clipboard", lambda _t: None)
+        return app_mod.VoxPromptApp()
+    return make
+
+
+def _wav(tmp_path) -> str:
+    path = tmp_path / "aufnahme.wav"
+    path.write_bytes(b"x")
+    return str(path)
+
+
+def _pipeline(monkeypatch, speech=True, llm_error=False) -> None:
+    monkeypatch.setattr(app_mod.audio, "contains_speech", lambda *a, **k: speech)
+    monkeypatch.setattr(app_mod.transcribe, "transcribe", lambda *a, **k: "ein satz zum testen")
+
+    def process(*a, **k):
+        if llm_error:
+            raise app_mod.LLMError("kaputt")
+        return "Ein Satz zum Testen."
+
+    monkeypatch.setattr(app_mod.modes, "process", process)
+
+
+def test_cmd_v_ist_als_kuerzel_registriert(vox) -> None:
+    v = vox()
+    specs = [frozenset(map(str, h._keys)) for h in v._listener._hotkeys]
+    assert frozenset({"Key.cmd", "'v'"}) in specs
+
+
+def test_fertiges_diktat_zeigt_haken_und_cmd_v_blendet_aus(vox, monkeypatch, tmp_path) -> None:
+    v = vox()
+    _pipeline(monkeypatch)
+    v._process(_wav(tmp_path), Mode.CLEANUP, "de")
+    now = app_mod.time.monotonic()
+    s = v._island_model.state(now, recording=False)
+    assert (s.kind, s.title, s.detail) == ("done", "Text bereit", "⌘V")
+    v._on_paste_key()
+    assert v._island_model.state(now + notch.MIN_CHECK_S + 0.1, recording=False).kind == "hidden"
+
+
+def test_llm_ausfall_zeigt_rohtext(vox, monkeypatch, tmp_path) -> None:
+    v = vox()
+    _pipeline(monkeypatch, llm_error=True)
+    monkeypatch.setattr(v, "_recheck_models", lambda *a, **k: False)
+    v._process(_wav(tmp_path), Mode.CLEANUP, "de")
+    s = v._island_model.state(app_mod.time.monotonic(), recording=False)
+    assert (s.kind, s.title) == ("raw", "Rohtext bereit")
+
+
+def test_stille_zeigt_kurzen_hinweis(vox, monkeypatch, tmp_path) -> None:
+    v = vox()
+    _pipeline(monkeypatch, speech=False)
+    v._process(_wav(tmp_path), Mode.CLEANUP, "de")
+    s = v._island_model.state(app_mod.time.monotonic(), recording=False)
+    assert (s.kind, s.title) == ("nothing", "Keine Sprache erkannt")
+
+
+def test_auto_paste_zaehlt_als_eingefuegt(vox, monkeypatch, tmp_path) -> None:
+    v = vox({"auto_paste": True})
+    monkeypatch.setattr(app_mod.output, "paste", lambda: None)
+    _pipeline(monkeypatch)
+    v._process(_wav(tmp_path), Mode.CLEANUP, "de")
+    later = app_mod.time.monotonic() + notch.MIN_CHECK_S + 0.1
+    assert v._island_model.state(later, recording=False).kind == "hidden"
+
+
+def test_ui_timer_rendert_phase(vox, _keine_notch_fenster) -> None:
+    v = vox()
+    v._processing_phase = ProcessingPhase.PROMPTING
+    v._refresh_ui(None)
+    island = _keine_notch_fenster.instances[-1]
+    assert island.icon_paths is v._icons  # gleiche Symbole wie in der Menüleiste
+    assert island.states[-1].detail == "Formuliere…"
+
+
+def test_abschaltbar_per_config(vox, _keine_notch_fenster) -> None:
+    v = vox({"notch": False})
+    v._refresh_ui(None)
+    assert _keine_notch_fenster.instances == []
+
+
+def test_fehler_in_der_anzeige_reisst_app_nicht_mit(vox, monkeypatch) -> None:
+    v = vox()
+
+    def kaputt(_icons):
+        raise RuntimeError("kein Bildschirm")
+
+    monkeypatch.setattr(notch, "NotchIsland", kaputt)
+    v._refresh_ui(None)
+    v._refresh_ui(None)
+    assert v._island is False
+
+
+# --- Echte AppKit-Anzeige (kurzer Durchlauf, prüft vor allem die PyObjC-Aufrufe) ---
+
+
+@pytest.mark.skipif(os.environ.get("CI") == "true", reason="braucht eine Bildschirmsitzung")
+def test_echte_anzeige_rendert_alle_zustaende(monkeypatch) -> None:
+    pytest.importorskip("AppKit")
+    monkeypatch.undo()  # die echte Klasse, nicht die Attrappe
+    import AppKit
+
+    AppKit.NSApplication.sharedApplication()
+    icons = {k: app_mod._menubar_icon_path(f) for k, f in app_mod.ICON_FILES.items()}
+    island = notch.NotchIsland(icons)
+    try:
+        for state in (
+            notch.IslandState("recording", True, "Aufnahme", "0:01"),
+            notch.IslandState("recording", False, "Aufnahme", "0:02"),
+            notch.IslandState("processing", False, "Verarbeite", "Bereinige…"),
+            notch.IslandState("done", True, "Text bereit", "⌘V"),
+            notch.IslandState("raw", False, "Rohtext bereit", "⌘V"),
+            notch.IslandState("nothing", True, "Verworfen"),
+            notch.HIDDEN,
+        ):
+            island.render(state)
+        assert not island._panel.canBecomeKeyWindow()  # nimmt nie den Fokus
+        assert island._panel.ignoresMouseEvents()
+    finally:
+        island._panel.orderOut_(None)

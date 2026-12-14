@@ -1,0 +1,436 @@
+"""Statusanzeige an der Notch (Prototyp, Option B, im Stil der Dynamic Island).
+
+Zeigt den Diktat-Status dort, wo man ihn auch bei ausgeblendeter Menüleiste sieht
+(Vollbild-Apps, Terminal): eine schwarze Form, die aus der Notch herauswächst.
+
+    Taste gedrückt      -> klappt kurz auf ("Aufnahme"), dann kompakt: links das
+                           Aufnahme-Symbol, rechts roter Punkt + Dauer
+    Verarbeitung        -> kompakt: Denkwolke + Phase ("Bereinige …")
+    fertig              -> klappt kurz auf mit Haken ("Text bereit · ⌘V"), dann
+                           kompakt: Haken + "⌘V"
+    ⌘V gedrückt         -> zieht sich in die Notch zurück und verschwindet
+
+Zwei Teile: IslandModel entscheidet rein aus Zeit und App-Zustand, was zu sehen ist
+(ohne AppKit, testbar). NotchIsland zeichnet das mit AppKit in ein Fenster, das nie
+den Fokus nimmt (sonst landete ⌘V im falschen Fenster), über Vollbild-Apps und auf
+allen Schreibtischen liegt und Mausklicks durchlässt.
+
+Ohne Notch (externer Monitor, ältere Macs) erscheint dieselbe Form oben in der Mitte.
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass
+
+# --- Zeiten (Sekunden) ---
+INTRO_S = 1.2          # so lange ist die Anzeige nach dem Drücken der Taste aufgeklappt
+DONE_EXPANDED_S = 1.6  # so lange ist "Text bereit" mit großem Haken aufgeklappt
+DONE_TIMEOUT_S = 30.0  # spätestens dann verschwindet der Hinweis, auch ohne ⌘V
+MIN_CHECK_S = 0.9      # der Haken bleibt mindestens so lange (schnelles ⌘V, Auto-Paste)
+NOTHING_S = 1.8        # "Keine Sprache erkannt" / Fehler
+
+# --- Maße (Punkte) ---
+WING = 92              # Breite links und rechts neben der Notch (kompakt)
+EXPANDED_EXTRA_H = 46  # so weit klappt die Form unter die Notch auf
+EXPANDED_MIN_W = 320
+FALLBACK_NOTCH_H = 32  # Höhe der Form ohne Notch
+
+PHASE_LABELS = {
+    "transcribing": "Erkenne…",
+    "deciding": "Ordne ein…",
+    "cleaning": "Bereinige…",
+    "prompting": "Formuliere…",
+    "raw_done": "Fertig",
+}
+
+
+@dataclass(frozen=True)
+class IslandState:
+    kind: str            # hidden | recording | processing | done | raw | nothing
+    expanded: bool = False
+    title: str = ""      # großer Text (aufgeklappt)
+    detail: str = ""     # rechts (kompakt) bzw. Untertitel (aufgeklappt)
+
+
+HIDDEN = IslandState("hidden")
+
+
+class IslandModel:
+    """Entscheidet aus App-Zustand und Zeit, was die Anzeige zeigt.
+
+    Wird aus mehreren Threads gefüttert (Pipeline, Tasten-Listener) und vom
+    UI-Timer auf dem Main-Thread abgefragt; deshalb mit Lock.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._rec_start: float | None = None
+        self._result: tuple[str, float, str, str] | None = None  # kind, Zeit, Titel, Detail
+        self._pasted_at: float | None = None
+
+    def result(self, kind: str, now: float, title: str, detail: str = "") -> None:
+        """Ein Diktat ist fertig: kind = done | raw | nothing."""
+        with self._lock:
+            self._result = (kind, now, title, detail)
+            self._pasted_at = None
+
+    def pasted(self, now: float) -> None:
+        """⌘V wurde gedrückt (oder automatisch eingefügt)."""
+        with self._lock:
+            if self._result is not None and now >= self._result[1]:
+                self._pasted_at = now
+
+    def state(self, now: float, recording: bool, rec_seconds: float = 0.0,
+              phase: str | None = None) -> IslandState:
+        with self._lock:
+            if recording:
+                if self._rec_start is None:
+                    self._rec_start = now
+                    self._result = None  # neues Diktat: alter Hinweis ist erledigt
+                secs = int(rec_seconds)
+                return IslandState("recording", now - self._rec_start < INTRO_S,
+                                   "Aufnahme", f"{secs // 60}:{secs % 60:02d}")
+            self._rec_start = None
+            if phase:
+                return IslandState("processing", False, "Verarbeite",
+                                   PHASE_LABELS.get(phase, "Verarbeite…"))
+            if self._result is None:
+                return HIDDEN
+            kind, at, title, detail = self._result
+            age = now - at
+            if kind == "nothing":
+                if age < NOTHING_S:
+                    return IslandState("nothing", True, title, detail)
+                self._result = None
+                return HIDDEN
+            if age >= DONE_TIMEOUT_S or (self._pasted_at is not None and age >= MIN_CHECK_S):
+                self._result = None
+                return HIDDEN
+            # Schon eingefügt: den Haken noch kurz zeigen, ohne "⌘V"-Hinweis.
+            if self._pasted_at is not None:
+                return IslandState(kind, True, title, "")
+            return IslandState(kind, age < DONE_EXPANDED_S, title, detail)
+
+
+# --- Geometrie (rein, testbar) ---
+
+
+@dataclass(frozen=True)
+class Rect:
+    x: float
+    y: float
+    w: float
+    h: float
+
+
+def island_rects(screen: Rect, notch_w: float, notch_h: float) -> dict[str, Rect]:
+    """Rechtecke der Form in Bildschirmkoordinaten (Ursprung unten links, wie AppKit).
+
+    notch_w = 0 heißt: keine Notch; dann eine gedachte Notch der Höhe FALLBACK_NOTCH_H.
+    hidden   = genau die Notch (die schwarze Form verschmilzt mit ihr)
+    compact  = Notch + je WING links und rechts
+    expanded = breiter und EXPANDED_EXTRA_H tiefer
+    """
+    h = notch_h or FALLBACK_NOTCH_H
+    top = screen.y + screen.h
+    cx = screen.x + screen.w / 2
+
+    def centered(w: float, hh: float) -> Rect:
+        return Rect(cx - w / 2, top - hh, w, hh)
+
+    compact_w = notch_w + 2 * WING
+    expanded_w = max(EXPANDED_MIN_W, compact_w + 60)
+    return {
+        "hidden": centered(notch_w, h),
+        "compact": centered(compact_w, h),
+        "expanded": centered(expanded_w, h + EXPANDED_EXTRA_H),
+    }
+
+
+# --- AppKit-Anzeige ---
+
+
+def _notch_geometry(screen) -> tuple[float, float]:  # noqa: ANN001
+    """(Breite, Höhe) der Notch eines NSScreen; (0, 0) ohne Notch."""
+    try:
+        top = screen.safeAreaInsets().top
+        if top <= 0:
+            return 0.0, 0.0
+        left = screen.auxiliaryTopLeftArea()
+        right = screen.auxiliaryTopRightArea()
+        width = screen.frame().size.width - left.size.width - right.size.width
+        return max(0.0, width), float(top)
+    except AttributeError:  # macOS < 12
+        return 0.0, 0.0
+
+
+class NotchIsland:
+    """Zeichnet IslandState an der Notch. Nur auf dem Main-Thread benutzen."""
+
+    def __init__(self, icon_paths: dict[str, str | None]) -> None:
+        import AppKit
+        import objc
+        from Quartz import CABasicAnimation, CAMediaTimingFunction
+
+        self._AppKit = AppKit
+        self._CABasicAnimation = CABasicAnimation
+        self._CAMediaTimingFunction = CAMediaTimingFunction
+        self._shown_key: tuple | None = None
+        self._screen_key: tuple | None = None
+
+        panel_cls = _panel_class(AppKit, objc)
+        style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
+        self._panel = panel_cls.alloc().initWithContentRect_styleMask_backing_defer_(
+            AppKit.NSMakeRect(0, 0, 10, 10), style, AppKit.NSBackingStoreBuffered, False
+        )
+        p = self._panel
+        p.setOpaque_(False)
+        p.setBackgroundColor_(AppKit.NSColor.clearColor())
+        p.setHasShadow_(False)
+        p.setIgnoresMouseEvents_(True)
+        p.setLevel_(AppKit.NSMainMenuWindowLevel + 3)  # über Menüleiste und Notch
+        p.setCollectionBehavior_(
+            AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
+            | AppKit.NSWindowCollectionBehaviorStationary
+            | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
+            | AppKit.NSWindowCollectionBehaviorIgnoresCycle
+        )
+        p.setHidesOnDeactivate_(False)
+        p.setReleasedWhenClosed_(False)
+
+        root = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 10, 10))
+        root.setWantsLayer_(True)
+        p.setContentView_(root)
+
+        # Die schwarze Form; untere Ecken rund, oben bündig mit dem Bildschirmrand.
+        self._island = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 10, 10))
+        self._island.setWantsLayer_(True)
+        layer = self._island.layer()
+        layer.setBackgroundColor_(AppKit.NSColor.blackColor().CGColor())
+        layer.setMaskedCorners_(1 | 2)  # kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner
+        layer.setMasksToBounds_(True)
+        root.addSubview_(self._island)
+
+        white = AppKit.NSColor.whiteColor()
+        self._icons = {}
+        for state, path in icon_paths.items():
+            img = AppKit.NSImage.alloc().initWithContentsOfFile_(path) if path else None
+            if img is not None:
+                img.setTemplate_(True)
+            self._icons[state] = img
+        check = AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(
+            "checkmark.circle.fill", "fertig")
+        warn = AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(
+            "exclamationmark.circle.fill", "Hinweis")
+        self._icons["check"], self._icons["warn"] = check, warn
+
+        self._icon = AppKit.NSImageView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 18, 18))
+        self._icon.setImageScaling_(AppKit.NSImageScaleProportionallyUpOrDown)
+        self._icon.setContentTintColor_(white)
+        self._island.addSubview_(self._icon)
+
+        self._title = self._label(AppKit.NSFont.systemFontOfSize_weight_(15, AppKit.NSFontWeightSemibold))
+        self._detail = self._label(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(
+            13, AppKit.NSFontWeightMedium))
+        self._island.addSubview_(self._title)
+        self._island.addSubview_(self._detail)
+
+        self._dot = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 8, 8))
+        self._dot.setWantsLayer_(True)
+        self._dot.layer().setBackgroundColor_(AppKit.NSColor.systemRedColor().CGColor())
+        self._dot.layer().setCornerRadius_(4)
+        self._island.addSubview_(self._dot)
+
+        self._rects: dict[str, Rect] = {}
+        self._origin = (0.0, 0.0)
+        self._has_notch = False
+        self._place()
+        self._apply(HIDDEN, animate=False)
+
+    def _label(self, font):  # noqa: ANN001, ANN202
+        AppKit = self._AppKit
+        t = AppKit.NSTextField.labelWithString_("")
+        t.setFont_(font)
+        t.setTextColor_(AppKit.NSColor.whiteColor())
+        t.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
+        return t
+
+    # --- Platzierung ---
+
+    def _target_screen(self):  # noqa: ANN202
+        """Bildschirm mit dem Mauszeiger (dort schaut man meist hin)."""
+        AppKit = self._AppKit
+        mouse = AppKit.NSEvent.mouseLocation()
+        for screen in AppKit.NSScreen.screens():
+            if AppKit.NSMouseInRect(mouse, screen.frame(), False):
+                return screen
+        return AppKit.NSScreen.mainScreen()
+
+    def _place(self) -> None:
+        AppKit = self._AppKit
+        screen = self._target_screen()
+        if screen is None:
+            return
+        f = screen.frame()
+        notch_w, notch_h = _notch_geometry(screen)
+        key = (f.origin.x, f.origin.y, f.size.width, f.size.height, notch_w, notch_h)
+        if key == self._screen_key:
+            return
+        self._screen_key = key
+        self._has_notch = notch_w > 0
+        rects = island_rects(Rect(f.origin.x, f.origin.y, f.size.width, f.size.height),
+                             notch_w, notch_h)
+        big = rects["expanded"]
+        # Fenster = größte Form (+ Rand); die Form bewegt sich darin.
+        win = Rect(big.x - 10, big.y, big.w + 20, big.h)
+        self._panel.setFrame_display_(AppKit.NSMakeRect(win.x, win.y, win.w, win.h), True)
+        self._origin = (win.x, win.y)
+        self._rects = rects
+        self._shown_key = None  # nach Bildschirmwechsel neu aufbauen
+
+    def _local(self, r: Rect):  # noqa: ANN202
+        return self._AppKit.NSMakeRect(r.x - self._origin[0], r.y - self._origin[1], r.w, r.h)
+
+    # --- Darstellung ---
+
+    def render(self, state: IslandState) -> None:
+        """Vom UI-Timer aufgerufen (Main-Thread). Animiert nur bei Zustandswechsel."""
+        if state.kind != "hidden" and self._shown_key in (None, ("hidden", False)):
+            self._place()  # beim Einblenden den Bildschirm mit dem Mauszeiger nehmen
+        key = (state.kind, state.expanded)
+        if key == self._shown_key:
+            self._detail.setStringValue_(state.detail)  # z. B. die laufende Dauer
+            return
+        self._apply(state, animate=self._shown_key is not None)
+        self._shown_key = key
+
+    def _apply(self, state: IslandState, animate: bool) -> None:
+        AppKit = self._AppKit
+        hidden = state.kind == "hidden"
+        rect = self._rects.get("hidden" if hidden else "expanded" if state.expanded else "compact")
+        if rect is None:
+            return
+        if not hidden:
+            self._panel.orderFrontRegardless()
+        island = self._local(rect)
+        w, h = rect.w, rect.h
+        notch_h = self._rects["hidden"].h
+        notch_w = self._rects["hidden"].w
+
+        # Inhalt
+        icon_key = {"recording": "recording", "processing": "thinking", "done": "check",
+                    "raw": "warn", "nothing": "warn"}.get(state.kind)
+        tint = {"done": AppKit.NSColor.systemGreenColor(), "raw": AppKit.NSColor.systemOrangeColor(),
+                "nothing": AppKit.NSColor.systemOrangeColor()}.get(state.kind,
+                                                                   AppKit.NSColor.whiteColor())
+        if icon_key:
+            self._icon.setImage_(self._icons.get(icon_key))
+            self._icon.setContentTintColor_(tint)
+        self._title.setStringValue_(state.title)
+        self._detail.setStringValue_(state.detail)
+        self._detail.setAlignment_(AppKit.NSTextAlignmentRight)
+
+        if state.expanded:
+            # Unter der Notch: großes Symbol links, Titel daneben, Detail rechts.
+            band = h - notch_h
+            icon_s = 26
+            icon_f = AppKit.NSMakeRect(18, (band - icon_s) / 2, icon_s, icon_s)
+            title_f = AppKit.NSMakeRect(18 + icon_s + 10, (band - 20) / 2, w * 0.45, 20)
+            detail_f = AppKit.NSMakeRect(w * 0.45, (band - 18) / 2, w * 0.55 - 20, 18)
+            dot_f = AppKit.NSMakeRect(w - 20 - 8, band - 14, 8, 8)
+            radius = 22
+            title_alpha, dot_alpha = 1.0, 0.0
+        else:
+            # Kompakt: Symbol im linken Flügel, Detail im rechten (die Mitte ist die Kamera).
+            wing = (w - notch_w) / 2 if self._has_notch else w / 2
+            icon_s = 18
+            icon_f = AppKit.NSMakeRect((wing - icon_s) / 2 + 4, (h - icon_s) / 2, icon_s, icon_s)
+            right_x = w - wing
+            show_dot = state.kind == "recording"
+            dot_f = AppKit.NSMakeRect(right_x + 8, (h - 8) / 2, 8, 8)
+            dx = 22 if show_dot else 6
+            detail_f = AppKit.NSMakeRect(right_x + dx, (h - 18) / 2, wing - dx - 12, 18)
+            title_f = AppKit.NSMakeRect(icon_f.origin.x, -30, 10, 20)  # ausgeblendet
+            radius = min(12.0, h / 2)
+            title_alpha, dot_alpha = 0.0, 1.0 if show_dot else 0.0
+        content_alpha = 0.0 if hidden else 1.0
+
+        if not hidden:
+            self._island.setAlphaValue_(1.0)
+
+        def change() -> None:
+            target = (lambda v: v.animator()) if animate else (lambda v: v)
+            target(self._island).setFrame_(island)
+            target(self._icon).setFrame_(icon_f)
+            target(self._title).setFrame_(title_f)
+            target(self._detail).setFrame_(detail_f)
+            target(self._dot).setFrame_(dot_f)
+            target(self._icon).setAlphaValue_(content_alpha)
+            target(self._title).setAlphaValue_(content_alpha * title_alpha)
+            target(self._detail).setAlphaValue_(content_alpha)
+            target(self._dot).setAlphaValue_(content_alpha * dot_alpha)
+            self._island.layer().setCornerRadius_(radius)
+
+        def finished() -> None:
+            # Eingeklappt: Form ganz weg (mit Notch läge sonst Schwarz auf Schwarz,
+            # bei kleinen Abweichungen als Rand sichtbar) und Fenster aus.
+            if hidden and self._shown_key == ("hidden", False):
+                self._island.setAlphaValue_(0.0)
+                self._panel.orderOut_(None)
+
+        self._pulse(state.kind == "recording")
+        if not animate:
+            change()
+            if hidden:
+                self._island.setAlphaValue_(0.0)
+                self._panel.orderOut_(None)
+            return
+
+        timing = (self._CAMediaTimingFunction.functionWithControlPoints____(0.34, 1.4, 0.64, 1.0)
+                  if not hidden else self._CAMediaTimingFunction.functionWithName_("easeIn"))
+
+        def group(ctx) -> None:  # noqa: ANN001
+            ctx.setDuration_(0.45 if not hidden else 0.3)
+            ctx.setAllowsImplicitAnimation_(True)
+            ctx.setTimingFunction_(timing)  # leichtes Überschwingen wie die Dynamic Island
+            change()
+
+        AppKit.NSAnimationContext.runAnimationGroup_completionHandler_(group, finished)
+
+    def _pulse(self, on: bool) -> None:
+        layer = self._dot.layer()
+        if on:
+            if layer.animationForKey_("puls") is None:
+                a = self._CABasicAnimation.animationWithKeyPath_("opacity")
+                a.setFromValue_(1.0)
+                a.setToValue_(0.25)
+                a.setDuration_(0.7)
+                a.setAutoreverses_(True)
+                a.setRepeatCount_(1e9)
+                layer.addAnimation_forKey_(a, "puls")
+        else:
+            layer.removeAnimationForKey_("puls")
+
+
+_PANEL_CLASS = None
+
+
+def _panel_class(AppKit, objc):  # noqa: ANN001, ANN202
+    """NSPanel, das nie Fokus nimmt und über der Menüleiste liegen darf."""
+    global _PANEL_CLASS
+    if _PANEL_CLASS is not None:
+        return _PANEL_CLASS
+
+    class VoxNotchPanel(AppKit.NSPanel):
+        def canBecomeKeyWindow(self):  # noqa: N802
+            return False
+
+        def canBecomeMainWindow(self):  # noqa: N802
+            return False
+
+        def constrainFrameRect_toScreen_(self, rect, screen):  # noqa: N802, ANN001
+            return rect  # nicht unter die Menüleiste schieben
+
+    _PANEL_CLASS = VoxNotchPanel
+    return _PANEL_CLASS

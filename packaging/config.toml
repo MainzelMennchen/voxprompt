@@ -60,6 +60,8 @@ unload_after_minutes = 5
 
 [output]
 auto_paste = false
+# Statusanzeige an der Notch (Aufnahme, Verarbeitung, Haken bei "Text bereit").
+notch = true
 
 [updates]
 # Update-Hinweis (Option 1): neuestes GitHub-Release gegen die laufende Version
