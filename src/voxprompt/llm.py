@@ -223,18 +223,19 @@ class LLMClient:
 
 
 def _cached_path(model_id: str) -> str:
-    """Lokaler Ordner eines schon geladenen Hub-Modells, sonst die ID selbst.
+    """Lokaler Ordner des vollständig geladenen Modells; wirft, wenn es fehlt.
 
     mlx_lm.load(<Repo-ID>) fragt bei jedem Laden online nach der neuesten Fassung. Mit dem
     lokalen Pfad läuft das Laden ohne Netz und ohne Anfrage an Hugging Face, und eine
     geänderte Modellkarte im Repo kann das Laden nicht stören.
+
+    Fehlt das Modell oder ist es nur teilweise geladen, wird NICHT die Repo-ID an mlx_lm
+    durchgereicht: mlx_lm würde dann mitten im Diktat mehrere GB laden. Stattdessen
+    FileNotFoundError; die App erkennt das und setzt den Download selbst fort.
     """
     from voxprompt import models
 
-    try:
-        return models.local_path(model_id)
-    except Exception:
-        return model_id
+    return models.local_path(model_id)
 
 
 class InProcessLLM:

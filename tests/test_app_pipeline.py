@@ -143,3 +143,98 @@ def test_haenger_watchdog_laesst_normale_aufnahme_laufen(vox, monkeypatch) -> No
     monkeypatch.setattr(type(vox._recorder), "recording_seconds", property(lambda _s: 1.0))
     vox._check_stuck_recording()
     assert stopped == []
+
+
+# --- Unvollständiges Sprachmodell zur Laufzeit erkennen und nachladen ---
+
+
+def _llm_scheitert(vox, monkeypatch, tmp_path):
+    from voxprompt.llm import LLMError
+
+    monkeypatch.setattr(app_mod.audio, "contains_speech", lambda *a, **k: True)
+    monkeypatch.setattr(app_mod.transcribe, "transcribe", lambda *a, **k: "ein satz zum testen")
+    clipboard: list[str] = []
+    monkeypatch.setattr(app_mod.output, "to_clipboard", clipboard.append)
+
+    def fail(*_a, **_k):
+        raise LLMError("In-Process-LLM fehlgeschlagen: No safetensors found")
+
+    monkeypatch.setattr(app_mod.modes, "process", fail)
+    notes: list[str] = []
+    monkeypatch.setattr(vox, "_notify", lambda title, msg: notes.append(title))
+    return clipboard, notes
+
+
+def test_llm_fehler_wegen_unvollstaendigem_modell_startet_download(vox, monkeypatch, tmp_path) -> None:
+    clipboard, notes = _llm_scheitert(vox, monkeypatch, tmp_path)
+    monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [("Sprachmodell", "org/llm")])
+    started: list[list] = []
+    monkeypatch.setattr(app_mod.models, "download_models", lambda m, _cb: started.append(m))
+
+    vox._process(_wav(tmp_path), Mode.CLEANUP, "de")
+    assert clipboard == ["ein satz zum testen"]  # Rohtext wie bisher
+    assert notes[0] == "Modell unvollständig – Rohtext kopiert"
+    assert "LLM nicht verfügbar – Rohtext kopiert" not in notes
+    # Download-Thread läuft (bzw. lief) mit dem fehlenden Modell.
+    import time
+    for _ in range(50):
+        if started:
+            break
+        time.sleep(0.01)
+    assert started == [[("Sprachmodell", "org/llm")]]
+    assert vox._models_ready is True  # Diktieren bleibt währenddessen möglich
+
+
+def test_waehrend_download_kein_zweiter_download(vox, monkeypatch, tmp_path) -> None:
+    clipboard, notes = _llm_scheitert(vox, monkeypatch, tmp_path)
+    vox._downloading = True
+    monkeypatch.setattr(app_mod.models, "missing_models",
+                        lambda _c: pytest.fail("darf während des Downloads nicht neu prüfen"))
+    vox._process(_wav(tmp_path), Mode.CLEANUP, "de")
+    assert clipboard == ["ein satz zum testen"]
+    assert notes[0] == "Sprachmodell wird noch geladen – Rohtext kopiert"
+
+
+def test_llm_fehler_ohne_fehlendes_modell_wie_bisher(vox, monkeypatch, tmp_path) -> None:
+    clipboard, notes = _llm_scheitert(vox, monkeypatch, tmp_path)
+    vox._process(_wav(tmp_path), Mode.CLEANUP, "de")  # Fixture: missing_models -> []
+    assert notes[0] == "LLM nicht verfügbar – Rohtext kopiert"
+    assert vox._downloading is False
+
+
+# --- Download in der App: automatische Wiederholungen ---
+
+
+def test_download_wird_automatisch_wiederholt(vox, monkeypatch) -> None:
+    runs = iter([ConnectionError("kein Netz"), ConnectionError("hängt"), None])
+
+    def fake_download(_m, _cb):
+        exc = next(runs)
+        if exc:
+            raise exc
+
+    monkeypatch.setattr(app_mod.models, "download_models", fake_download)
+    waits: list[float] = []
+    vox._dl_retry_wait = waits.append
+    notes: list[str] = []
+    monkeypatch.setattr(vox, "_notify", lambda title, msg: notes.append(title))
+    monkeypatch.setattr(vox, "_get_laya", lambda: None)
+    vox._models_ready, vox._downloading = False, True
+    vox._download_models()
+    assert waits == [app_mod.DOWNLOAD_RETRY_S] * 2
+    assert notes == ["Download unterbrochen – wird fortgesetzt", "Modelle bereit"]  # nur 1x gemeldet
+    assert vox._models_ready is True and vox._downloading is False and vox._dl_waiting is False
+
+
+def test_download_endgueltiger_fehler_ohne_wiederholung(vox, monkeypatch) -> None:
+    def fake_download(_m, _cb):
+        raise app_mod.models.PermanentDownloadError("HTTP 404")
+
+    monkeypatch.setattr(app_mod.models, "download_models", fake_download)
+    vox._dl_retry_wait = lambda _s: pytest.fail("darf nicht wiederholen")
+    notes: list[str] = []
+    monkeypatch.setattr(vox, "_notify", lambda title, msg: notes.append(title))
+    vox._models_ready, vox._downloading = False, True
+    vox._download_models()
+    assert notes == ["Modell-Download fehlgeschlagen"]
+    assert vox._models_ready is False and vox._downloading is False

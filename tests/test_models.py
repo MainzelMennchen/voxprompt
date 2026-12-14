@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from voxprompt import models as models_mod
 
 
@@ -70,10 +72,19 @@ def test_required_models_enthaelt_per_modus_modelle() -> None:
     assert models.required_models(cfg) == {"Spracherkennung": "w"}
 
 
-def test_is_cached_und_missing(monkeypatch) -> None:
+def _vollstaendig(d) -> None:
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "config.json").write_text("{}")
+    (d / "model.safetensors").write_text("x")
+
+
+def test_is_cached_und_missing(monkeypatch, tmp_path) -> None:
+    present = tmp_path / "present"
+    _vollstaendig(present)
+
     def fake_snapshot(repo, local_files_only=False, **kw):
         if repo == "present":
-            return "/cache/present"
+            return str(present)
         raise FileNotFoundError(repo)
 
     monkeypatch.setattr(models, "snapshot_download", fake_snapshot)
@@ -183,3 +194,186 @@ def test_nur_readme_gilt_nicht_als_vorhanden(tmp_path, monkeypatch) -> None:
     assert models.is_cached("org/llm") is False
     (snap / "model-2.safetensors").write_text("x")
     assert models.is_cached("org/llm") is True
+
+
+def _abgebrochen(tmp_path, monkeypatch):
+    """Cache wie nach einem abgebrochenen Download: main zeigt auf eine Fassung mit
+    Config, Tokenizer und Index, aber ohne die Gewichte (so am 12.12. beim E4B)."""
+    repo_dir = tmp_path / "models--org--llm"
+    snap = repo_dir / "snapshots" / "neu"
+    snap.mkdir(parents=True)
+    (snap / "config.json").write_text("{}")
+    (snap / "tokenizer.json").write_text("{}")
+    (snap / "model.safetensors.index.json").write_text(
+        '{"weight_map": {"a": "model-00001-of-00002.safetensors",'
+        ' "b": "model-00002-of-00002.safetensors"}}')
+    blobs = repo_dir / "blobs"
+    blobs.mkdir()
+    (blobs / "abc").write_text("{}")
+    (blobs / "def.incomplete").write_bytes(b"x" * 10)
+    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
+    # snapshot_download(local_files_only=True) liefert die Fassung, ohne zu prüfen.
+    monkeypatch.setattr(models, "snapshot_download", lambda *a, **k: str(snap))
+    return snap
+
+
+def test_abgebrochener_download_gilt_als_fehlend(tmp_path, monkeypatch) -> None:
+    _abgebrochen(tmp_path, monkeypatch)
+    assert models.is_cached("org/llm") is False
+    assert models.has_partial_download("org/llm") is True
+    assert models.has_partial_download("org/anderes") is False
+    cfg = {"transcription": {"whisper_model": "org/llm"}, "llm": {"llm_backend": "endpoint"}}
+    assert models.missing_models(cfg) == [("Spracherkennung", "org/llm")]
+    import pytest
+    with pytest.raises(FileNotFoundError):
+        models.local_path("org/llm")
+
+
+# --- Fortsetzbarer Download (eigener HTTP-Range-Download für große Dateien) ---
+
+import hashlib as _hashlib
+
+import httpx
+import pytest
+
+DATA = bytes(range(256)) * 12  # 3072 Bytes
+
+
+def _server(monkeypatch, plan):
+    """Fake-Hub: plan ist eine Liste von Antworten pro Anfrage.
+
+    Eintrag: ("ok", None) = ab Range liefern | ("cut", n) = n Bytes, dann hängt es
+    (ReadTimeout) | ("ignore_range", None) = 200 mit ganzer Datei | ("dead", None) =
+    keine Verbindung | ("status", code).
+    """
+    seen = []
+
+    def handler(request):
+        rng = request.headers.get("range")
+        seen.append(rng)
+        start = int(rng.split("=")[1].rstrip("-")) if rng else 0
+        kind, arg = plan.pop(0) if plan else ("ok", None)
+        if kind == "dead":
+            raise httpx.ConnectError("kein Netz", request=request)
+        if kind == "status":
+            return httpx.Response(arg)
+        if kind == "ignore_range":
+            return httpx.Response(200, content=DATA)
+        body = DATA[start:]
+        code = 206 if rng else 200
+        if kind == "cut":
+            def gen():
+                yield body[:arg]
+                raise httpx.ReadTimeout("hängt", request=request)
+            return httpx.Response(code, content=gen())
+        return httpx.Response(code, content=body)
+
+    monkeypatch.setattr(models, "_http_client",
+                        lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(models, "_sleep", lambda _s: None)
+    return seen
+
+
+def test_download_setzt_nach_abbruch_an_der_stelle_fort(tmp_path, monkeypatch) -> None:
+    seen = _server(monkeypatch, [("cut", 1000), ("cut", 500), ("ok", None)])
+    part = str(tmp_path / "x.part")
+    models._resumable_get("https://hub/x", part, len(DATA))
+    assert open(part, "rb").read() == DATA
+    assert seen == [None, "bytes=1000-", "bytes=1500-"]
+
+
+def test_teil_datei_ueberlebt_neustart(tmp_path, monkeypatch) -> None:
+    """Liegt schon eine Teil-Datei da (App-Neustart), wird nur der Rest geladen."""
+    part = tmp_path / "x.part"
+    part.write_bytes(DATA[:2000])
+    seen = _server(monkeypatch, [])
+    models._resumable_get("https://hub/x", str(part), len(DATA))
+    assert part.read_bytes() == DATA
+    assert seen == ["bytes=2000-"]
+
+
+def test_server_ignoriert_range(tmp_path, monkeypatch) -> None:
+    part = tmp_path / "x.part"
+    part.write_bytes(DATA[:2000])
+    _server(monkeypatch, [("ignore_range", None)])
+    models._resumable_get("https://hub/x", str(part), len(DATA))
+    assert part.read_bytes() == DATA  # nicht doppelt angehängt
+
+
+def test_ohne_fortschritt_aufgeben_teil_datei_bleibt(tmp_path, monkeypatch) -> None:
+    part = tmp_path / "x.part"
+    part.write_bytes(DATA[:100])
+    plan = [("dead", None)] * models.MAX_ATTEMPTS_WITHOUT_PROGRESS
+    seen = _server(monkeypatch, plan)
+    with pytest.raises(ConnectionError):
+        models._resumable_get("https://hub/x", str(part), len(DATA))
+    assert len(seen) == models.MAX_ATTEMPTS_WITHOUT_PROGRESS
+    assert part.read_bytes() == DATA[:100]  # für den nächsten Anlauf
+
+
+def test_fortschritt_setzt_fehlerzaehler_zurueck(tmp_path, monkeypatch) -> None:
+    """Viele Abbrüche sind ok, solange jedes Mal etwas ankommt (wackliges WLAN)."""
+    n = models.MAX_ATTEMPTS_WITHOUT_PROGRESS
+    plan = ([("dead", None)] * (n - 1) + [("cut", 100)]) * 3
+    _server(monkeypatch, plan)
+    part = str(tmp_path / "x.part")
+    models._resumable_get("https://hub/x", part, len(DATA))
+    assert open(part, "rb").read() == DATA
+
+
+def test_404_ist_endgueltig(tmp_path, monkeypatch) -> None:
+    _server(monkeypatch, [("status", 404)])
+    with pytest.raises(models.PermanentDownloadError):
+        models._resumable_get("https://hub/x", str(tmp_path / "x.part"), len(DATA))
+
+
+def test_fetch_large_prueft_sha_und_legt_blob_wie_hf_ab(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
+    _server(monkeypatch, [("cut", 700)])
+    sha = _hashlib.sha256(DATA).hexdigest()
+    models._fetch_large("org/llm", "rev1", "sub/model.safetensors", len(DATA), sha)
+    blob = tmp_path / "models--org--llm" / "blobs" / sha
+    link = tmp_path / "models--org--llm" / "snapshots" / "rev1" / "sub" / "model.safetensors"
+    assert blob.read_bytes() == DATA and not (blob.parent / (sha + ".part")).exists()
+    assert link.is_symlink() and not os.path.isabs(os.readlink(link))
+    assert link.read_bytes() == DATA
+
+
+def test_fetch_large_falsche_pruefsumme(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
+    _server(monkeypatch, [])
+    with pytest.raises(models.PermanentDownloadError):
+        models._fetch_large("org/llm", "rev1", "model.safetensors", len(DATA), "0" * 64)
+    assert not list((tmp_path / "models--org--llm" / "blobs").iterdir())
+
+
+def test_download_model_komplett(tmp_path, monkeypatch) -> None:
+    """Ende zu Ende: kleine Dateien über snapshot_download, Gewichte fortsetzbar, main gesetzt."""
+    from types import SimpleNamespace as NS
+
+    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
+    _server(monkeypatch, [("cut", 1234), ("dead", None)])
+    sha = _hashlib.sha256(DATA).hexdigest()
+    info = NS(sha="rev1", siblings=[
+        NS(rfilename="config.json", size=2, lfs=None),
+        NS(rfilename="model.safetensors", size=len(DATA), lfs=NS(sha256=sha)),
+    ])
+    monkeypatch.setattr(models, "HfApi", lambda: NS(model_info=lambda *a, **k: info))
+    calls = []
+
+    def fake_snapshot(repo, **kw):
+        calls.append(kw)
+        snap = tmp_path / "models--org--llm" / "snapshots" / kw["revision"]
+        snap.mkdir(parents=True, exist_ok=True)
+        (snap / "config.json").write_text("{}")
+        return str(snap)
+
+    monkeypatch.setattr(models, "snapshot_download", fake_snapshot)
+    progress = []
+    models.download_model("LLM", "org/llm", lambda *a: progress.append(a))
+    assert calls[0]["ignore_patterns"] == ["model.safetensors"]  # Gewichte nicht über hf
+    assert (tmp_path / "models--org--llm" / "refs" / "main").read_text() == "rev1"
+    monkeypatch.setattr(models, "snapshot_download",
+                        lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
+    assert models.local_path("org/llm").endswith("snapshots/rev1")
+    assert progress[-1][1] == progress[-1][2]

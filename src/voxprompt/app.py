@@ -44,6 +44,8 @@ ICON_FILES: dict[str, str] = {
 }
 # Text-Fallback, falls die Bilddateien fehlen.
 FALLBACK_TITLES: dict[str, str] = {"idle": "🎙", "recording": "●", "thinking": "…"}
+# Pause zwischen zwei Download-Anläufen, wenn das Netz nicht mitspielt.
+DOWNLOAD_RETRY_S = 60
 DL_TITLE = "↓"  # mit Prozent während des Modell-Downloads (selten, nur beim ersten Start)
 
 DEFAULT_WHISPER_MODEL = "mlx-community/whisper-large-v3-mlx"
@@ -129,6 +131,7 @@ class VoxPromptApp(rumps.App):
             quit_button=None,
         )
         config = _load_config()
+        self._config = config  # für die erneute Modellprüfung nach LLM-Fehlern
         hotkeys = config.get("hotkeys", {})
         transcription = config.get("transcription", {})
         audio_cfg = config.get("audio", {})
@@ -268,6 +271,9 @@ class VoxPromptApp(rumps.App):
         self._models_ready = not self._missing_models
         self._downloading = False
         self._dl_progress = 0.0  # 0..1
+        self._download_lock = threading.Lock()
+        self._dl_waiting = False  # Download pausiert bis zum nächsten Anlauf
+        self._dl_retry_wait = time.sleep  # in Tests ersetzbar
 
         # LLM-Server-Lifecycle nur für das endpoint-Backend (inprocess braucht keinen
         # Server). Beim Start hochfahren, beim Quit stoppen.
@@ -380,30 +386,96 @@ class VoxPromptApp(rumps.App):
     def _first_run_check(self, timer: "rumps.Timer") -> None:
         timer.stop()  # nur einmal
         names = ", ".join(name for name, _ in self._missing_models)
-        rumps.alert(
-            title="voxprompt – Modelle werden geladen",
-            message=(
+        partial = [name for name, repo in self._missing_models if models.has_partial_download(repo)]
+        if partial:
+            message = (
+                f"Der Download von {', '.join(partial)} war nicht vollständig. voxprompt "
+                f"setzt ihn jetzt fort ({names}); der Fortschritt erscheint im "
+                f"Menüleisten-Icon (⬇ %). Danach kannst du normal diktieren."
+            )
+        else:
+            message = (
                 f"Beim ersten Start lädt voxprompt die benötigten Modelle "
                 f"({names}, mehrere GB) von Hugging Face. Das dauert einmalig ein paar "
                 f"Minuten; der Fortschritt erscheint im Menüleisten-Icon (⬇ %). "
                 f"Danach kannst du normal diktieren."
-            ),
-            ok="Jetzt laden",
-        )
+            )
+        rumps.alert(title="voxprompt – Modelle werden geladen", message=message, ok="Jetzt laden")
         self._downloading = True
         threading.Thread(target=self._download_models, daemon=True).start()
 
-    def _download_models(self) -> None:
+    def _recheck_models(self) -> bool:
+        """Nach einem LLM-Fehler: fehlt ein Modell oder ist es unvollständig, nachladen.
+
+        Fängt den Fall ab, dass Dateien erst nach dem Start verschwinden oder ein
+        Download beim Start schon kaputt war, aber nicht erkannt wurde. Anders als beim
+        ersten Start bleibt Diktieren währenddessen möglich (Rohtext); scheitert der
+        Download (z. B. offline), versucht es das nächste Diktat erneut.
+        True, wenn ein Download gestartet wurde oder schon läuft (die Meldung dazu
+        kommt dann von hier, nicht vom Aufrufer).
+        """
+        with self._download_lock:  # zwei Diktate gleichzeitig: nur ein Download
+            return self._recheck_models_locked()
+
+    def _recheck_models_locked(self) -> bool:
+        if self._downloading:
+            self._notify("Sprachmodell wird noch geladen – Rohtext kopiert",
+                         f"Fortschritt im Menüleisten-Icon ({int(self._dl_progress * 100)} %).")
+            return True
         try:
-            models.download_models(self._missing_models, self._on_dl_progress)
+            missing = models.missing_models(self._config)
+        except Exception as exc:
+            print(f"[voxprompt] Modellprüfung fehlgeschlagen: {exc}", flush=True)
+            return False
+        if not missing:
+            return False
+        names = ", ".join(name for name, _ in missing)
+        print(f"[voxprompt] Modelle fehlen/unvollständig: {names} — lade nach", flush=True)
+        self._missing_models = missing
+        self._downloading = True
+        self._notify("Modell unvollständig – Rohtext kopiert",
+                     f"Download von {names} wird fortgesetzt (⬇ % im Menüleisten-Icon).")
+        threading.Thread(target=self._download_models, daemon=True).start()
+        return True
+
+    def _download_models(self) -> None:
+        """Lädt die fehlenden Modelle; bei Netzproblemen automatisch immer wieder.
+
+        Kommt der Download nicht voran (WLAN weg, Verbindung hängt), wartet die App
+        DOWNLOAD_RETRY_S und setzt dann fort; Geladenes bleibt erhalten. Gemeldet wird
+        nur die erste Unterbrechung, das Menüleisten-Icon zeigt währenddessen ⏸.
+        Aufgegeben wird nur bei Fehlern, die ein neuer Versuch nicht behebt.
+        """
+        try:
+            attempt = 0
+            while True:
+                attempt += 1
+                try:
+                    models.download_models(self._missing_models, self._on_dl_progress)
+                    break
+                except models.PermanentDownloadError as exc:
+                    print(f"[voxprompt] Modell-Download fehlgeschlagen: {exc}", flush=True)
+                    self._notify("Modell-Download fehlgeschlagen", str(exc))
+                    return
+                except Exception as exc:
+                    print(f"[voxprompt] Modell-Download unterbrochen (Versuch {attempt}): {exc}",
+                          flush=True)
+                    if attempt == 1:
+                        self._notify(
+                            "Download unterbrochen – wird fortgesetzt",
+                            "Die Verbindung ist schlecht. voxprompt versucht es automatisch "
+                            "weiter; bereits Geladenes bleibt erhalten.",
+                        )
+                    self._dl_waiting = True
+                    try:
+                        self._dl_retry_wait(DOWNLOAD_RETRY_S)
+                    finally:
+                        self._dl_waiting = False
             self._models_ready = True
             self._missing_models = []
             print("[voxprompt] Modelle geladen", flush=True)
             threading.Thread(target=self._get_laya, daemon=True).start()
             self._notify("Modelle bereit", "Du kannst jetzt diktieren.")
-        except Exception as exc:
-            print(f"[voxprompt] Modell-Download fehlgeschlagen: {exc}", flush=True)
-            self._notify("Modell-Download fehlgeschlagen", str(exc))
         finally:
             self._downloading = False
             self._dl_progress = 0.0
@@ -906,7 +978,8 @@ class VoxPromptApp(rumps.App):
             except LLMError as exc:
                 rec.update(status="llm_error", error=str(exc))
                 print(f"[voxprompt] LLM-Fehler, nutze Rohtext: {exc}", flush=True)
-                self._notify("LLM nicht verfügbar – Rohtext kopiert", str(exc))
+                if not self._recheck_models():
+                    self._notify("LLM nicht verfügbar – Rohtext kopiert", str(exc))
                 final = raw
                 title = f"Rohtext bereit{auto_label} – einfügen mit ⌘V"
             except Exception as exc:
@@ -1014,6 +1087,8 @@ class VoxPromptApp(rumps.App):
         # (Denkwolke, für alle Phasen gleich). Nur der seltene Download zeigt Text.
         if self._downloading:
             desired = f"{DL_TITLE}{int(self._dl_progress * 100)}%"
+            if self._dl_waiting:
+                desired += " ⏸"
             want_icon = None
         else:
             state = (

@@ -188,6 +188,9 @@ def test_inprocess_wechselt_modell_pro_aufruf(monkeypatch) -> None:
 
     monkeypatch.setattr(mlx_lm, "load", fake_load)
     monkeypatch.setattr(mlx_lm, "generate", fake_generate)
+    from voxprompt import llm as llm_mod
+
+    monkeypatch.setattr(llm_mod, "_cached_path", lambda model_id: model_id)  # alles „im Cache“
 
     llm = InProcessLLM(model="default-model")
     llm.complete("s", "u")                          # lädt default
@@ -213,10 +216,21 @@ def test_inprocess_disable_thinking_eigener_schalter() -> None:
 
 
 def test_inprocess_laedt_aus_dem_cache_statt_online(monkeypatch, tmp_path) -> None:
-    """Liegt das Modell im Cache, bekommt mlx_lm den lokalen Pfad, sonst die Repo-ID."""
+    """Liegt das Modell im Cache, bekommt mlx_lm den lokalen Pfad.
+
+    Fehlt es oder ist es unvollständig, darf mlx_lm nicht selbst laden (GB-Download
+    mitten im Diktat): dann ein Fehler, aus dem complete() einen LLMError macht.
+    """
+    import pytest
+
     from voxprompt import llm as llm_mod
     from voxprompt import models
 
     monkeypatch.setattr(models, "local_path", lambda spec: str(tmp_path) if spec == "org/da" else (_ for _ in ()).throw(FileNotFoundError()))
     assert llm_mod._cached_path("org/da") == str(tmp_path)
-    assert llm_mod._cached_path("org/fehlt") == "org/fehlt"
+    with pytest.raises(FileNotFoundError):
+        llm_mod._cached_path("org/fehlt")
+
+    llm = llm_mod.InProcessLLM("org/fehlt")
+    with pytest.raises(llm_mod.LLMError):
+        llm.complete("system", "text")
