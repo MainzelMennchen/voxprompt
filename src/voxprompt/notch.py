@@ -34,7 +34,11 @@ NOTHING_S = 1.8        # "Keine Sprache erkannt" / Fehler
 WING = 92              # Breite links und rechts neben der Notch (kompakt)
 EXPANDED_EXTRA_H = 46  # so weit klappt die Form unter die Notch auf
 EXPANDED_MIN_W = 320
-FALLBACK_NOTCH_H = 32  # Höhe der Form ohne Notch
+# Ohne Notch: kompakt genau so hoch wie die Menüleiste (wirkt wie ein Teil von ihr),
+# aufgeklappt eine flache Kapsel mit mittig sitzendem Inhalt (kein leerer Streifen
+# oben, wo sonst die Notch wäre).
+BAR_FALLBACK_H = 24    # Menüleistenhöhe, falls sie nicht ermittelbar ist (ausgeblendet)
+FLAT_EXPANDED_H = 50   # Höhe aufgeklappt ohne Notch
 DOT_S, DOT_GAP = 5, 4  # "arbeitet"-Punkte (Durchmesser, Abstand)
 DOTS_W = 3 * DOT_S + 2 * DOT_GAP
 
@@ -117,15 +121,21 @@ class Rect:
     h: float
 
 
-def island_rects(screen: Rect, notch_w: float, notch_h: float) -> dict[str, Rect]:
+def island_rects(screen: Rect, notch_w: float, notch_h: float,
+                 bar_h: float = BAR_FALLBACK_H) -> dict[str, Rect]:
     """Rechtecke der Form in Bildschirmkoordinaten (Ursprung unten links, wie AppKit).
 
-    notch_w = 0 heißt: keine Notch; dann eine gedachte Notch der Höhe FALLBACK_NOTCH_H.
-    hidden   = genau die Notch (die schwarze Form verschmilzt mit ihr)
-    compact  = Notch + je WING links und rechts
-    expanded = breiter und EXPANDED_EXTRA_H tiefer
+    Mit Notch:
+      hidden   = genau die Notch (die schwarze Form verschmilzt mit ihr)
+      compact  = Notch + je WING links und rechts
+      expanded = breiter und EXPANDED_EXTRA_H tiefer
+    Ohne Notch (notch_w = 0; bar_h = Höhe der Menüleiste):
+      hidden   = Breite 0 oben in der Mitte (die Form wächst aus einem Punkt)
+      compact  = 2 * WING breit, genau so hoch wie die Menüleiste
+      expanded = flach (FLAT_EXPANDED_H), Inhalt mittig
     """
-    h = notch_h or FALLBACK_NOTCH_H
+    has_notch = notch_w > 0
+    h = notch_h if has_notch else bar_h
     top = screen.y + screen.h
     cx = screen.x + screen.w / 2
 
@@ -137,7 +147,7 @@ def island_rects(screen: Rect, notch_w: float, notch_h: float) -> dict[str, Rect
     return {
         "hidden": centered(notch_w, h),
         "compact": centered(compact_w, h),
-        "expanded": centered(expanded_w, h + EXPANDED_EXTRA_H),
+        "expanded": centered(expanded_w, h + EXPANDED_EXTRA_H if has_notch else FLAT_EXPANDED_H),
     }
 
 
@@ -156,6 +166,16 @@ def _notch_geometry(screen) -> tuple[float, float]:  # noqa: ANN001
         return max(0.0, width), float(top)
     except AttributeError:  # macOS < 12
         return 0.0, 0.0
+
+
+def _menu_bar_height(screen) -> float:  # noqa: ANN001
+    """Höhe der Menüleiste eines NSScreen (ohne Notch); BAR_FALLBACK_H, falls ausgeblendet."""
+    try:
+        f, v = screen.frame(), screen.visibleFrame()
+        bar = (f.origin.y + f.size.height) - (v.origin.y + v.size.height)
+    except AttributeError:
+        return BAR_FALLBACK_H
+    return float(bar) if 16 <= bar <= 40 else BAR_FALLBACK_H
 
 
 class NotchIsland:
@@ -282,13 +302,14 @@ class NotchIsland:
             return
         f = screen.frame()
         notch_w, notch_h = _notch_geometry(screen)
-        key = (f.origin.x, f.origin.y, f.size.width, f.size.height, notch_w, notch_h)
+        bar_h = 0.0 if notch_w > 0 else _menu_bar_height(screen)
+        key = (f.origin.x, f.origin.y, f.size.width, f.size.height, notch_w, notch_h, bar_h)
         if key == self._screen_key:
             return
         self._screen_key = key
         self._has_notch = notch_w > 0
         rects = island_rects(Rect(f.origin.x, f.origin.y, f.size.width, f.size.height),
-                             notch_w, notch_h)
+                             notch_w, notch_h, bar_h or BAR_FALLBACK_H)
         big = rects["expanded"]
         # Fenster = größte Form (+ Rand); die Form bewegt sich darin.
         win = Rect(big.x - 10, big.y, big.w + 20, big.h)
@@ -340,20 +361,21 @@ class NotchIsland:
         self._detail.setAlignment_(AppKit.NSTextAlignmentRight)
 
         if state.expanded:
-            # Unter der Notch: großes Symbol links, Titel daneben, Detail rechts.
-            band = h - notch_h
+            # Mit Notch: Inhalt im Streifen unter ihr. Ohne Notch: mittig in der
+            # ganzen (flachen) Form. Großes Symbol links, Titel daneben, Detail rechts.
+            band = h - notch_h if self._has_notch else h
             icon_s = 26
             icon_f = AppKit.NSMakeRect(18, (band - icon_s) / 2, icon_s, icon_s)
             title_f = AppKit.NSMakeRect(18 + icon_s + 10, (band - 20) / 2, w * 0.45, 20)
             detail_f = AppKit.NSMakeRect(w * 0.45, (band - 18) / 2, w * 0.55 - 20, 18)
             dot_f = AppKit.NSMakeRect(w - 20 - 8, band - 14, 8, 8)
             dots_f = AppKit.NSMakeRect(w - 20 - DOTS_W, (band - DOT_S) / 2, DOTS_W, DOT_S)
-            radius = 22
+            radius = 22 if self._has_notch else 18
             title_alpha, dot_alpha, dots_alpha = 1.0, 0.0, 0.0
         else:
             # Kompakt: Symbol im linken Flügel, Detail im rechten (die Mitte ist die Kamera).
             wing = (w - notch_w) / 2 if self._has_notch else w / 2
-            icon_s = 18
+            icon_s = min(18, h - 6)  # in der niedrigeren Menüleiste etwas kleiner
             icon_f = AppKit.NSMakeRect((wing - icon_s) / 2 + 4, (h - icon_s) / 2, icon_s, icon_s)
             right_x = w - wing
             show_dot = state.kind == "recording"

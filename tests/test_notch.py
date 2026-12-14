@@ -109,11 +109,39 @@ def test_rechtecke_mit_notch() -> None:
 
 def test_rechtecke_ohne_notch_und_zweiter_bildschirm() -> None:
     screen = Rect(1512, -200, 1920, 1080)  # externer Monitor rechts daneben
-    r = island_rects(screen, 0, 0)
-    assert r["hidden"].w == 0
-    assert r["compact"].h == notch.FALLBACK_NOTCH_H
+    r = island_rects(screen, 0, 0, bar_h=24)
+    assert r["hidden"].w == 0                      # wächst aus einem Punkt
+    assert r["compact"].h == 24                    # bündig mit der Menüleiste
     assert r["compact"].x + r["compact"].w / 2 == 1512 + 960
     assert r["compact"].y + r["compact"].h == 880
+    # aufgeklappt flach, kein leerer Streifen für eine Notch
+    assert r["expanded"].h == notch.FLAT_EXPANDED_H
+    assert r["expanded"].y + r["expanded"].h == 880
+    assert island_rects(screen, 0, 0)["compact"].h == notch.BAR_FALLBACK_H
+
+
+class _Box:
+    def __init__(self, y, h):
+        self.origin = type("P", (), {"y": y})()
+        self.size = type("S", (), {"height": h})()
+
+
+class _Screen:
+    def __init__(self, visible_top):
+        self._v = visible_top
+
+    def frame(self):
+        return _Box(0, 1080)
+
+    def visibleFrame(self):
+        return _Box(0, self._v)
+
+
+def test_menueleistenhoehe() -> None:
+    assert notch._menu_bar_height(_Screen(1080 - 24)) == 24
+    assert notch._menu_bar_height(_Screen(1080 - 22)) == 22
+    # ausgeblendete Menüleiste (Vollbild) -> Ersatzwert
+    assert notch._menu_bar_height(_Screen(1080)) == notch.BAR_FALLBACK_H
 
 
 # --- App-Anbindung ---
