@@ -29,8 +29,8 @@ Nach dem Loslassen wird die Aufnahme transkribiert (mlx-whisper, Deutsch erzwung
 Modus nachbearbeitet und das Ergebnis **in die Zwischenablage** gelegt; eine Notification
 meldet „Text bereit". Danach mit ⌘V einfügen (oder per Auto-Paste, s. u.).
 
-> Beim **ersten** Lauf lädt mlx-whisper das Modell `whisper-large-v3-mlx` (~3 GB) von
-> Hugging Face. Das dauert einmalig ein paar Minuten, danach ist es gecacht. Ein
+> Beim **ersten** Lauf lädt voxprompt das Modell `whisper-large-v3-mlx` (~3 GB) von
+> Hugging Face in den eigenen Modellordner (s. u.). Das dauert einmalig ein paar Minuten. Ein
 > kleineres/schnelleres Modell lässt sich in [config.toml](config.toml) (`whisper_model`)
 > setzen, z. B. `mlx-community/whisper-tiny-mlx` zum schnellen Ausprobieren.
 
@@ -88,8 +88,22 @@ Beim allerersten Start lädt voxprompt die benötigten Modelle (Spracherkennung,
 `inprocess` zusätzlich das Sprachmodell; mehrere GB) von Hugging Face. Ein Hinweisfenster
 erklärt das, der Fortschritt erscheint als `⬇ %` im Menüleisten-Icon, danach meldet eine
 Notification „Modelle bereit". Der App-Start selbst bleibt schnell: die Modelle werden
-**lazy** beim ersten Diktat in den Speicher geladen und dort gehalten. Sind die Modelle
-schon im HF-Cache, entfällt der Download.
+**lazy** beim ersten Diktat in den Speicher geladen und dort gehalten.
+
+Die Modelle liegen im eigenen Ordner der App, `~/Library/Application Support/voxprompt/Modelle`
+(ein Unterordner je Modell und Commit). Zum Entfernen die App beenden und den Ordner löschen;
+beim nächsten Start lädt sie die Modelle neu.
+
+- **Schon im Hugging-Face-Cache?** Dateien, die mit gleicher Prüfsumme in
+  `~/.cache/huggingface` liegen, werden als APFS-Klon übernommen: kein Download, kein
+  zusätzlicher Speicherplatz, kein Dialog. Der Hugging-Face-Cache wird nur gelesen, nie verändert.
+- **Abgebrochener Download:** wird an der Abbruchstelle fortgesetzt, auch nach einem
+  Neustart der App; hängt die Verbindung, versucht voxprompt es automatisch erneut
+  (`↓ % ⏸` in der Menüleiste).
+- **Vollständigkeit:** Jede Datei wird gegen ihre Prüfsumme geprüft; ein Modell gilt erst
+  als installiert, wenn alle Dateien stimmen.
+- **Feste Modellstände:** Die Verteil-Config bindet jedes Modell an einen Commit
+  (`org/name@commit`); eine App-Version nutzt immer das Modell, mit dem sie getestet wurde.
 
 ## LLM-Backend: endpoint vs. inprocess
 

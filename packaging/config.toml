@@ -3,7 +3,11 @@
 # Wird von build_app.sh/setup.py als config.toml ins Bundle (Resources) gelegt.
 
 [transcription]
-whisper_model = "mlx-community/whisper-large-v3-mlx"
+# Modelle: "org/name[/unterordner]@commit". Der Commit bindet den Modellstand fest an
+# diese App-Version; installiert wird in den eigenen Modellordner
+# (~/Library/Application Support/voxprompt/Modelle), vorhandene Dateien aus dem
+# Hugging-Face-Cache werden per Klon übernommen (models.py).
+whisper_model = "mlx-community/whisper-large-v3-mlx@49e6aa286ad60c14352c404340ded53710378a11"
 primary_language = "de"
 
 [llm]
@@ -12,9 +16,9 @@ llm_backend = "inprocess"
 # Beide Modi laufen auf dem eigenen Gemma-4-E4B-Finetune v2.5 (MLX, 8 Bit, ~8 GB),
 # gleiches Modell für Bereinigen und Prompt -> kein Modellwechsel zwischen den Modi.
 # Wie in der Dev-config: greedy (keine prompt_temperature), es gilt max_tokens unten.
-llm_model = "MainzelMennchen/voxprompt-e4b"
-cleanup_model = "MainzelMennchen/voxprompt-e4b"
-prompt_model = "MainzelMennchen/voxprompt-e4b"
+llm_model = "MainzelMennchen/voxprompt-e4b@70bd14fa84068bca6c488c3f16280434d33ec349"
+cleanup_model = "MainzelMennchen/voxprompt-e4b@70bd14fa84068bca6c488c3f16280434d33ec349"
+prompt_model = "MainzelMennchen/voxprompt-e4b@70bd14fa84068bca6c488c3f16280434d33ec349"
 # Die Trainings-Prompts von v2.4/v2.5, byte-genau (src/voxprompt/prompts/e4b_*).
 system_prompts = "e4b-v24"
 # Trainiert mit dem Standard-Chat-Template, daher kein enable_thinking=false.
@@ -30,7 +34,7 @@ manage_server = false
 [laya]
 # Eigener Laya-Klassifikator (entscheidet Bereinigt oder Prompt). "org/name/unterordner":
 # nur die MLX-Fassung aus dem Repo laden (~0,7 GB). Fehlt Laya, wird nur bereinigt.
-model_repo = "MainzelMennchen/LayaVoxprompt/mlx"
+model_repo = "MainzelMennchen/LayaVoxprompt/mlx@1a091c1f52eace3ceb24b92735c6ce737d2c7f19"
 threshold = 0.5
 device = "cpu"
 

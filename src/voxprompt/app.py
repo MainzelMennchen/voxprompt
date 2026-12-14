@@ -386,6 +386,15 @@ class VoxPromptApp(rumps.App):
     def _first_run_check(self, timer: "rumps.Timer") -> None:
         timer.stop()  # nur einmal
         names = ", ".join(name for name, _ in self._missing_models)
+        if all(models.available_in_hf_cache(spec) for _n, spec in self._missing_models):
+            # Alles liegt schon im Hugging-Face-Ordner: per Klon übernehmen, ohne Download
+            # und ohne Rückfrage (dauert Sekunden, belegt keinen zusätzlichen Platz).
+            print(f"[voxprompt] übernehme aus dem Hugging-Face-Ordner: {names}", flush=True)
+            self._notify("Modelle werden übernommen",
+                         f"{names} liegen schon im Hugging-Face-Ordner – kein Download nötig.")
+            self._downloading = True
+            threading.Thread(target=self._download_models, daemon=True).start()
+            return
         partial = [name for name, repo in self._missing_models if models.has_partial_download(repo)]
         if partial:
             message = (
@@ -404,7 +413,7 @@ class VoxPromptApp(rumps.App):
         self._downloading = True
         threading.Thread(target=self._download_models, daemon=True).start()
 
-    def _recheck_models(self) -> bool:
+    def _recheck_models(self, result: str = "Rohtext kopiert") -> bool:
         """Nach einem LLM-Fehler: fehlt ein Modell oder ist es unvollständig, nachladen.
 
         Fängt den Fall ab, dass Dateien erst nach dem Start verschwinden oder ein
@@ -415,11 +424,11 @@ class VoxPromptApp(rumps.App):
         kommt dann von hier, nicht vom Aufrufer).
         """
         with self._download_lock:  # zwei Diktate gleichzeitig: nur ein Download
-            return self._recheck_models_locked()
+            return self._recheck_models_locked(result)
 
-    def _recheck_models_locked(self) -> bool:
+    def _recheck_models_locked(self, result: str) -> bool:
         if self._downloading:
-            self._notify("Sprachmodell wird noch geladen – Rohtext kopiert",
+            self._notify(f"Modelle werden noch geladen – {result}",
                          f"Fortschritt im Menüleisten-Icon ({int(self._dl_progress * 100)} %).")
             return True
         try:
@@ -433,7 +442,7 @@ class VoxPromptApp(rumps.App):
         print(f"[voxprompt] Modelle fehlen/unvollständig: {names} — lade nach", flush=True)
         self._missing_models = missing
         self._downloading = True
-        self._notify("Modell unvollständig – Rohtext kopiert",
+        self._notify(f"Modell unvollständig – {result}",
                      f"Download von {names} wird fortgesetzt (⬇ % im Menüleisten-Icon).")
         threading.Thread(target=self._download_models, daemon=True).start()
         return True
@@ -910,13 +919,17 @@ class VoxPromptApp(rumps.App):
             t0 = time.monotonic()
             try:
                 print("[voxprompt] transkribiere …", flush=True)
+                # Whisper aus dem eigenen Modellordner (bzw. einem lokalen Ordner), nie
+                # über die Repo-ID: mlx_whisper würde sonst in den HF-Cache laden.
                 raw = transcribe.transcribe(
-                    wav_path, model=self._whisper_model, language=language
+                    wav_path, model=models.local_path(self._whisper_model), language=language
                 )
             except Exception as exc:
                 rec.update(status="transcribe_error", error=str(exc))
                 print(f"[voxprompt] Transkription fehlgeschlagen: {exc}", flush=True)
-                self._notify("Transkription fehlgeschlagen", str(exc))
+                if not (isinstance(exc, FileNotFoundError)
+                        and self._recheck_models("nichts transkribiert")):
+                    self._notify("Transkription fehlgeschlagen", str(exc))
                 return
             timings["transcribe_s"] = round(time.monotonic() - t0, 2)
             rec["transcript"] = raw

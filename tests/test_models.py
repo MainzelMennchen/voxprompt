@@ -72,48 +72,6 @@ def test_required_models_enthaelt_per_modus_modelle() -> None:
     assert models.required_models(cfg) == {"Spracherkennung": "w"}
 
 
-def _vollstaendig(d) -> None:
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "config.json").write_text("{}")
-    (d / "model.safetensors").write_text("x")
-
-
-def test_is_cached_und_missing(monkeypatch, tmp_path) -> None:
-    present = tmp_path / "present"
-    _vollstaendig(present)
-
-    def fake_snapshot(repo, local_files_only=False, **kw):
-        if repo == "present":
-            return str(present)
-        raise FileNotFoundError(repo)
-
-    monkeypatch.setattr(models, "snapshot_download", fake_snapshot)
-    assert models.is_cached("present") is True
-    assert models.is_cached("absent") is False
-
-    cfg = {
-        "transcription": {"whisper_model": "present"},
-        "llm": {"llm_backend": "inprocess", "llm_model": "absent"},
-    }
-    assert models.missing_models(cfg) == [("Sprachmodell", "absent")]
-
-
-def test_repo_cache_dir() -> None:
-    d = models._repo_cache_dir("mlx-community/Qwen3.5-9B-MLX-4bit")
-    assert d.endswith("models--mlx-community--Qwen3.5-9B-MLX-4bit")
-
-
-def test_blobs_size_summiert_dateien(tmp_path, monkeypatch) -> None:
-    # blobs/-Verzeichnis mit zwei „heruntergeladenen" Dateien simulieren
-    repo = "org/model"
-    blobs = tmp_path / "models--org--model" / "blobs"
-    blobs.mkdir(parents=True)
-    (blobs / "a").write_bytes(b"x" * 100)
-    (blobs / "b.incomplete").write_bytes(b"y" * 50)
-    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
-    assert models._blobs_size(repo) == 150
-
-
 def test_install_session_caches_cached_und_idempotent() -> None:
     models.install_session_caches()
     mod = importlib.import_module("mlx_whisper.transcribe")
@@ -121,6 +79,12 @@ def test_install_session_caches_cached_und_idempotent() -> None:
     loader = mod.load_model
     models.install_session_caches()  # zweiter Aufruf darf nicht erneut wrappen
     assert mod.load_model is loader
+
+
+def test_parse_spec_mit_commit() -> None:
+    assert models.parse_spec("org/name") == ("org/name", "", None)
+    assert models.parse_spec("org/name/mlx@abc123") == ("org/name", "mlx", "abc123")
+    assert models.split_repo("org/name/mlx@abc123") == ("org/name", "mlx")
 
 
 def test_split_repo_mit_und_ohne_unterordner() -> None:
@@ -138,95 +102,21 @@ def test_required_models_laya_aus_dem_hub_nur_ohne_lokalen_ordner() -> None:
 
 
 def test_bundle_config_laedt_e4b_und_laya() -> None:
-    """Die Verteil-Config zeigt auf E4B v2.5 mit passendem Prompt-Satz und auf Laya."""
+    """Die Verteil-Config zeigt auf E4B v2.5 und Laya, alle Modelle an einen Commit gebunden."""
     import tomllib
     from pathlib import Path
 
     cfg = tomllib.loads((Path(__file__).parent.parent / "packaging" / "config.toml").read_text())
     req = models.required_models(cfg)
-    assert req == {
-        "Spracherkennung": "mlx-community/whisper-large-v3-mlx",
-        "Sprachmodell": "MainzelMennchen/voxprompt-e4b",
-        "Entscheidungsmodell": "MainzelMennchen/LayaVoxprompt/mlx",
+    assert {k: models.split_repo(v) for k, v in req.items()} == {
+        "Spracherkennung": ("mlx-community/whisper-large-v3-mlx", ""),
+        "Sprachmodell": ("MainzelMennchen/voxprompt-e4b", ""),
+        "Entscheidungsmodell": ("MainzelMennchen/LayaVoxprompt", "mlx"),
     }
+    for spec in req.values():  # fester Modellstand je App-Version
+        assert len(models.parse_spec(spec)[2] or "") == 40, spec
     assert cfg["llm"]["system_prompts"] == "e4b-v24"
     assert cfg["logging"]["dictation_log"] == "" and cfg["logging"]["training_log"] == ""
-
-
-def test_local_path_nimmt_aeltere_vollstaendige_fassung(tmp_path, monkeypatch) -> None:
-    """Zeigt "main" auf eine Fassung ohne den Unterordner, gilt die geladene ältere."""
-    repo_dir = tmp_path / "models--org--laya"
-    alt = repo_dir / "snapshots" / "alt" / "mlx"
-    alt.mkdir(parents=True)
-    (alt / "weights.safetensors").write_text("x")
-    (alt / "config.json").write_text("{}")
-    neu = repo_dir / "snapshots" / "neu"               # neuere Fassung, nur README geladen
-    (neu / "mlx").mkdir(parents=True)
-    (neu / "mlx" / "README.md").write_text("x")
-    (repo_dir / "refs").mkdir()
-    (repo_dir / "refs" / "main").write_text("neu")
-    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
-
-    def kein_treffer(*_a, **_k):
-        raise FileNotFoundError("nicht im Cache")
-
-    monkeypatch.setattr(models, "snapshot_download", kein_treffer)
-    assert models.local_path("org/laya/mlx") == str(alt)
-    assert models.is_cached("org/laya/mlx") is True
-    assert models.is_cached("org/anderes/mlx") is False
-
-
-def test_nur_readme_gilt_nicht_als_vorhanden(tmp_path, monkeypatch) -> None:
-    """Eine Fassung mit nur README.md (geänderte Modellkarte) darf keinen Download verhindern."""
-    snap = tmp_path / "models--org--llm" / "snapshots" / "abc"
-    snap.mkdir(parents=True)
-    (snap / "README.md").write_text("x")
-    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
-    monkeypatch.setattr(models, "snapshot_download",
-                        lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
-    assert models.is_cached("org/llm") is False
-
-    # Aufgeteilte Gewichte: erst mit allen Teilen vollständig.
-    (snap / "config.json").write_text("{}")
-    (snap / "model.safetensors.index.json").write_text(
-        '{"weight_map": {"a": "model-1.safetensors", "b": "model-2.safetensors"}}')
-    (snap / "model-1.safetensors").write_text("x")
-    assert models.is_cached("org/llm") is False
-    (snap / "model-2.safetensors").write_text("x")
-    assert models.is_cached("org/llm") is True
-
-
-def _abgebrochen(tmp_path, monkeypatch):
-    """Cache wie nach einem abgebrochenen Download: main zeigt auf eine Fassung mit
-    Config, Tokenizer und Index, aber ohne die Gewichte (so am 12.12. beim E4B)."""
-    repo_dir = tmp_path / "models--org--llm"
-    snap = repo_dir / "snapshots" / "neu"
-    snap.mkdir(parents=True)
-    (snap / "config.json").write_text("{}")
-    (snap / "tokenizer.json").write_text("{}")
-    (snap / "model.safetensors.index.json").write_text(
-        '{"weight_map": {"a": "model-00001-of-00002.safetensors",'
-        ' "b": "model-00002-of-00002.safetensors"}}')
-    blobs = repo_dir / "blobs"
-    blobs.mkdir()
-    (blobs / "abc").write_text("{}")
-    (blobs / "def.incomplete").write_bytes(b"x" * 10)
-    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
-    # snapshot_download(local_files_only=True) liefert die Fassung, ohne zu prüfen.
-    monkeypatch.setattr(models, "snapshot_download", lambda *a, **k: str(snap))
-    return snap
-
-
-def test_abgebrochener_download_gilt_als_fehlend(tmp_path, monkeypatch) -> None:
-    _abgebrochen(tmp_path, monkeypatch)
-    assert models.is_cached("org/llm") is False
-    assert models.has_partial_download("org/llm") is True
-    assert models.has_partial_download("org/anderes") is False
-    cfg = {"transcription": {"whisper_model": "org/llm"}, "llm": {"llm_backend": "endpoint"}}
-    assert models.missing_models(cfg) == [("Spracherkennung", "org/llm")]
-    import pytest
-    with pytest.raises(FileNotFoundError):
-        models.local_path("org/llm")
 
 
 # --- Fortsetzbarer Download (eigener HTTP-Range-Download für große Dateien) ---
@@ -327,53 +217,234 @@ def test_404_ist_endgueltig(tmp_path, monkeypatch) -> None:
         models._resumable_get("https://hub/x", str(tmp_path / "x.part"), len(DATA))
 
 
-def test_fetch_large_prueft_sha_und_legt_blob_wie_hf_ab(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
-    _server(monkeypatch, [("cut", 700)])
-    sha = _hashlib.sha256(DATA).hexdigest()
-    models._fetch_large("org/llm", "rev1", "sub/model.safetensors", len(DATA), sha)
-    blob = tmp_path / "models--org--llm" / "blobs" / sha
-    link = tmp_path / "models--org--llm" / "snapshots" / "rev1" / "sub" / "model.safetensors"
-    assert blob.read_bytes() == DATA and not (blob.parent / (sha + ".part")).exists()
-    assert link.is_symlink() and not os.path.isabs(os.readlink(link))
-    assert link.read_bytes() == DATA
 
 
-def test_fetch_large_falsche_pruefsumme(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
-    _server(monkeypatch, [])
-    with pytest.raises(models.PermanentDownloadError):
-        models._fetch_large("org/llm", "rev1", "model.safetensors", len(DATA), "0" * 64)
-    assert not list((tmp_path / "models--org--llm" / "blobs").iterdir())
+# --- Eigener Modellordner: Installation, Übernahme per Klon ---
+
+from types import SimpleNamespace as NS
+
+GEWICHTE = bytes(range(256)) * 40          # 10240 Bytes, "LFS"
+CONFIG = b'{"model_type": "test"}'           # normale Git-Datei
 
 
-def test_download_model_komplett(tmp_path, monkeypatch) -> None:
-    """Ende zu Ende: kleine Dateien über snapshot_download, Gewichte fortsetzbar, main gesetzt."""
-    from types import SimpleNamespace as NS
+def _git_sha1(data: bytes) -> str:
+    return _hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
-    monkeypatch.setattr(models, "HF_HUB_CACHE", str(tmp_path))
-    _server(monkeypatch, [("cut", 1234), ("dead", None)])
-    sha = _hashlib.sha256(DATA).hexdigest()
-    info = NS(sha="rev1", siblings=[
-        NS(rfilename="config.json", size=2, lfs=None),
-        NS(rfilename="model.safetensors", size=len(DATA), lfs=NS(sha256=sha)),
-    ])
-    monkeypatch.setattr(models, "HfApi", lambda: NS(model_info=lambda *a, **k: info))
-    calls = []
 
-    def fake_snapshot(repo, **kw):
-        calls.append(kw)
-        snap = tmp_path / "models--org--llm" / "snapshots" / kw["revision"]
-        snap.mkdir(parents=True, exist_ok=True)
-        (snap / "config.json").write_text("{}")
-        return str(snap)
+def _sha256(data: bytes) -> str:
+    return _hashlib.sha256(data).hexdigest()
 
-    monkeypatch.setattr(models, "snapshot_download", fake_snapshot)
+
+def _repo_files(files: dict[str, bytes], lfs=("model.safetensors",)):
+    sib = []
+    for name, data in files.items():
+        if name.split("/")[-1] in lfs:
+            sib.append(NS(rfilename=name, size=len(data), blob_id="x",
+                          lfs=NS(sha256=_sha256(data), size=len(data))))
+        else:
+            sib.append(NS(rfilename=name, size=len(data), blob_id=_git_sha1(data), lfs=None))
+    return sib
+
+
+def _hub(monkeypatch, files: dict[str, bytes], rev="rev1", offline=False, plan=None):
+    """Fake-Hub: Dateiliste per HfApi, Inhalte per HTTP (mit Range). Gibt die
+    angefragten Dateipfade zurück."""
+    def model_info(repo, revision=None, files_metadata=False):
+        if offline:
+            raise httpx.ConnectError("kein Netz")
+        return NS(sha=rev, siblings=_repo_files(files))
+
+    monkeypatch.setattr(models, "HfApi", lambda: NS(model_info=model_info))
+    seen = []
+    plan = list(plan or [])
+
+    def handler(request):
+        path = request.url.path.split("/resolve/", 1)[1].split("/", 1)[1]
+        seen.append(path)
+        data = files[path]
+        rng = request.headers.get("range")
+        start = int(rng.split("=")[1].rstrip("-")) if rng else 0
+        if plan and plan[0][0] == path:
+            _p, cut = plan.pop(0)
+            def gen():
+                yield data[start:start + cut]
+                raise httpx.ReadTimeout("hängt", request=request)
+            return httpx.Response(206 if rng else 200, content=gen())
+        return httpx.Response(206 if rng else 200, content=data[start:])
+
+    monkeypatch.setattr(models, "_http_client",
+                        lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(models, "_sleep", lambda _s: None)
+    return seen
+
+
+def _hf_cache(files: dict[str, bytes], repo="org/llm", rev="rev1", lfs=("model.safetensors",)):
+    """Legt einen HF-Cache an wie huggingface_hub: blobs/<prüfsumme> + Snapshot-Links."""
+    base = os.path.join(models.HF_HUB_CACHE, "models--" + repo.replace("/", "--"))
+    for name, data in files.items():
+        digest = _sha256(data) if name.split("/")[-1] in lfs else _git_sha1(data)
+        blob = os.path.join(base, "blobs", digest)
+        os.makedirs(os.path.dirname(blob), exist_ok=True)
+        with open(blob, "wb") as f:
+            f.write(data)
+        link = os.path.join(base, "snapshots", rev, name)
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        os.symlink(os.path.relpath(blob, os.path.dirname(link)), link)
+    os.makedirs(os.path.join(base, "refs"), exist_ok=True)
+    with open(os.path.join(base, "refs", "main"), "w") as f:
+        f.write(rev)
+    return base
+
+
+MODELL = {"config.json": CONFIG, "model.safetensors": GEWICHTE}
+
+
+def test_git_sha1_wie_git() -> None:
+    assert _git_sha1(b"hello\n") == "ce013625030ba8dba906f756967f9e9ca394464a"
+
+
+def test_neuer_nutzer_laedt_alles_in_den_eigenen_ordner(monkeypatch) -> None:
+    seen = _hub(monkeypatch, MODELL)
+    assert models.is_cached("org/llm@rev1") is False
+    stats = models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    path = models.local_path("org/llm@rev1")
+    assert path == os.path.join(models.MODELS_DIR, "org--llm", "rev1")
+    assert open(os.path.join(path, "model.safetensors"), "rb").read() == GEWICHTE
+    assert sorted(seen) == ["config.json", "model.safetensors"]
+    assert stats["download"] == len(CONFIG) + len(GEWICHTE) and stats["klon"] == 0
+    assert not os.path.exists(models.HF_HUB_CACHE)  # HF-Cache bleibt unberührt
+
+
+def test_uebernahme_aus_hf_cache_ohne_download(monkeypatch) -> None:
+    base = _hf_cache(MODELL)
+    vorher = sorted(os.listdir(os.path.join(base, "blobs")))
+    seen = _hub(monkeypatch, MODELL)
+    assert models.available_in_hf_cache("org/llm@rev1") is True
+    stats = models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    assert seen == []                                   # nichts geladen
+    assert stats["klon"] == len(CONFIG) + len(GEWICHTE)
+    path = models.local_path("org/llm@rev1")
+    ziel = os.path.join(path, "model.safetensors")
+    assert not os.path.islink(ziel) and open(ziel, "rb").read() == GEWICHTE
+    assert sorted(os.listdir(os.path.join(base, "blobs"))) == vorher  # HF-Cache unverändert
+
+
+def test_uebernahme_aus_anderer_hf_fassung_per_pruefsumme(monkeypatch) -> None:
+    """Gleiche Dateien unter einem anderen Commit im HF-Cache zählen auch (z. B. nur README neu)."""
+    _hf_cache(MODELL, rev="alt")
+    seen = _hub(monkeypatch, MODELL, rev="neu")
+    models.download_model("LLM", "org/llm@neu", lambda *a: None)
+    assert seen == []
+    assert models.local_path("org/llm@neu").endswith("neu")
+
+
+def test_teilweise_im_hf_cache_rest_wird_geladen(monkeypatch) -> None:
+    _hf_cache({"config.json": CONFIG})  # Gewichte fehlen (abgebrochener hf-Download)
+    assert models.available_in_hf_cache("org/llm") is False
+    seen = _hub(monkeypatch, MODELL)
+    stats = models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    assert seen == ["model.safetensors"]
+    assert stats == {"da": 0, "klon": len(CONFIG), "download": len(GEWICHTE)}
+
+
+def test_beschaedigte_datei_im_hf_cache_wird_nicht_uebernommen(monkeypatch) -> None:
+    base = _hf_cache(MODELL)
+    blob = os.path.join(base, "blobs", _sha256(GEWICHTE))
+    with open(blob, "r+b") as f:  # gleiche Größe, anderer Inhalt
+        f.write(b"\xff" * 10)
+    seen = _hub(monkeypatch, MODELL)
+    models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    assert seen == ["model.safetensors"]
+    path = models.local_path("org/llm@rev1")
+    assert open(os.path.join(path, "model.safetensors"), "rb").read() == GEWICHTE
+
+
+def test_ohne_netz_aus_hf_cache(monkeypatch) -> None:
+    _hf_cache(MODELL)
+    _hub(monkeypatch, MODELL, offline=True)
+    models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    assert models.is_cached("org/llm@rev1")
+
+
+def test_ohne_netz_und_ohne_cache_scheitert_neu_versuchbar(monkeypatch) -> None:
+    _hub(monkeypatch, MODELL, offline=True)
+    with pytest.raises(httpx.ConnectError):  # kein PermanentDownloadError -> App versucht es später
+        models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    assert models.is_cached("org/llm@rev1") is False
+
+
+def test_abbruch_dann_fortsetzen_ohne_markierung_dazwischen(monkeypatch) -> None:
+    n = models.MAX_ATTEMPTS_WITHOUT_PROGRESS
+    # erst 3000 Bytes, dann bricht das Netz ganz weg
+    _hub(monkeypatch, MODELL, plan=[("model.safetensors", 3000)] + [("model.safetensors", 0)] * n)
+    with pytest.raises(ConnectionError):
+        models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    assert models.is_cached("org/llm@rev1") is False          # nie halb fertig "vorhanden"
+    assert models.has_partial_download("org/llm@rev1") is True
+    part = os.path.join(models.MODELS_DIR, "org--llm", "rev1", "model.safetensors.part")
+    assert os.path.getsize(part) == 3000
+    seen = _hub(monkeypatch, MODELL)                          # Netz wieder da
+    models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    assert seen == ["model.safetensors"]                      # config.json lag schon
+    assert models.is_cached("org/llm@rev1")
+
+
+def test_unterordner_nur_dessen_dateien(monkeypatch) -> None:
+    files = {"README.md": b"x", "mlx/config.json": CONFIG, "mlx/model.safetensors": GEWICHTE}
+    seen = _hub(monkeypatch, files)
+    models.download_model("Laya", "org/laya/mlx@rev1", lambda *a: None)
+    assert sorted(seen) == ["mlx/config.json", "mlx/model.safetensors"]
+    assert models.local_path("org/laya/mlx@rev1").endswith(os.path.join("rev1", "mlx"))
+    assert models.is_cached("org/laya@rev1") is False  # ganzes Repo ist nicht installiert
+
+
+def test_app_update_klont_unveraenderte_dateien_und_raeumt_auf(monkeypatch) -> None:
+    _hub(monkeypatch, MODELL, rev="rev1")
+    models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    neu = {"config.json": b'{"model_type": "neu"}', "model.safetensors": GEWICHTE}
+    seen = _hub(monkeypatch, neu, rev="rev2")
+    stats = models.download_model("LLM", "org/llm@rev2", lambda *a: None)
+    assert seen == ["config.json"]                       # Gewichte aus rev1 geklont
+    assert stats["klon"] == len(GEWICHTE)
+    assert os.listdir(os.path.join(models.MODELS_DIR, "org--llm")) == ["rev2"]
+    with pytest.raises(FileNotFoundError):
+        models.local_path("org/llm@rev1")
+
+
+def test_local_path_commit_praefix_und_ohne_commit(monkeypatch) -> None:
+    _hub(monkeypatch, MODELL, rev="abcdef1234")
+    models.download_model("LLM", "org/llm", lambda *a: None)  # ohne Commit: aktueller Stand
+    assert models.local_path("org/llm@abcdef").endswith("abcdef1234")
+    assert models.local_path("org/llm").endswith("abcdef1234")
+    with pytest.raises(FileNotFoundError):
+        models.local_path("org/llm@ffff")
+
+
+def test_zu_wenig_platz_wird_vorher_gemeldet(monkeypatch) -> None:
+    _hub(monkeypatch, MODELL)
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda _p: NS(free=100))
+    with pytest.raises(models.PermanentDownloadError, match="Speicherplatz"):
+        models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+
+
+def test_platzpruefung_zaehlt_klone_nicht(monkeypatch) -> None:
+    _hf_cache(MODELL)
+    _hub(monkeypatch, MODELL)
+    monkeypatch.setattr(models.shutil, "disk_usage", lambda _p: NS(free=100))
+    models.download_model("LLM", "org/llm@rev1", lambda *a: None)  # alles per Klon -> kein Platz nötig
+
+
+def test_missing_models_mit_eigenem_ordner(monkeypatch) -> None:
+    cfg = {"transcription": {"whisper_model": models.DEFAULT_WHISPER},
+           "llm": {"llm_backend": "inprocess", "llm_model": "org/llm@rev1"}}
+    assert models.missing_models(cfg) == [("Sprachmodell", "org/llm@rev1")]  # Whisper: conftest
+    _hub(monkeypatch, MODELL)
+    models.download_models(models.missing_models(cfg), lambda *a: None)
+    assert models.missing_models(cfg) == []
+
+
+def test_fortschritt_endet_bei_100_prozent(monkeypatch) -> None:
+    _hub(monkeypatch, MODELL)
     progress = []
-    models.download_model("LLM", "org/llm", lambda *a: progress.append(a))
-    assert calls[0]["ignore_patterns"] == ["model.safetensors"]  # Gewichte nicht über hf
-    assert (tmp_path / "models--org--llm" / "refs" / "main").read_text() == "rev1"
-    monkeypatch.setattr(models, "snapshot_download",
-                        lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()))
-    assert models.local_path("org/llm").endswith("snapshots/rev1")
-    assert progress[-1][1] == progress[-1][2]
+    models.download_model("LLM", "org/llm@rev1", lambda *a: progress.append(a))
+    assert progress[-1] == ("LLM", len(CONFIG) + len(GEWICHTE), len(CONFIG) + len(GEWICHTE))

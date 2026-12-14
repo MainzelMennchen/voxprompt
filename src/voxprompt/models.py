@@ -1,9 +1,23 @@
-"""Modell-Verwaltung für die verteilbare App (Phase 2, Schritt 2).
+"""Modell-Verwaltung der App: eigener Modellordner, Übernahme per Klon, fortsetzbarer Download.
 
-- prüft, ob die benötigten Modelle im Hugging-Face-Cache liegen,
-- lädt fehlende beim ersten Start herunter (mit Fortschritts-Callback),
-- sorgt dafür, dass geladene Modelle für die Session im Speicher bleiben
-  (Whisper-Loader wird gecacht; das LLM hält InProcessLLM bereits selbst).
+Die Modelle liegen in einem eigenen Ordner der App (MODELS_DIR, unter
+~/Library/Application Support/voxprompt/Modelle), nicht im Hugging-Face-Cache:
+
+    Modelle/<org>--<name>/<Commit-ID>/...          die Dateien des Repos (bzw. Unterordners)
+    Modelle/<org>--<name>/<Commit-ID>/.vollständig  erst nach geprüfter Vollständigkeit
+
+Ein Modell wird über eine Angabe "org/name[/unterordner][@commit]" bestimmt. Mit Commit
+ist der Modellstand fest an die App-Version gebunden (eine geänderte Modellkarte auf dem
+Hub ändert nichts). Installiert wird Datei für Datei aus der günstigsten Quelle:
+
+1. schon im eigenen Ordner (fertig)         -> nichts zu tun
+2. im Hugging-Face-Cache (gleiche Prüfsumme) -> APFS-Klon (kein Platz, kein Download)
+3. in einer älteren Fassung im eigenen Ordner -> Klon
+4. sonst                                     -> fortsetzbarer Download vom Hub
+
+Jede Datei wird gegen ihre Prüfsumme geprüft (SHA-256 bei LFS-Dateien, Git-SHA-1 sonst),
+auch geklonte. Der Hugging-Face-Cache wird nur gelesen, nie verändert: er kann anderen
+Programmen gehören.
 
 Welche Modelle nötig sind, hängt vom Backend ab: Whisper immer; das Sprachmodell
 nur im "inprocess"-Backend (im "endpoint"-Betrieb lädt es der Server selbst).
@@ -11,20 +25,30 @@ nur im "inprocess"-Backend (im "endpoint"-Betrieb lädt es der Server selbst).
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import importlib
+import json
 import os
+import shutil
 import threading
 import time
+from dataclasses import dataclass
 from typing import Callable
 
 import httpx
-from huggingface_hub import HfApi, hf_hub_url, snapshot_download
+from huggingface_hub import HfApi, hf_hub_url
 from huggingface_hub.constants import HF_HUB_CACHE
 from huggingface_hub.utils import build_hf_headers
 
 DEFAULT_WHISPER = "mlx-community/whisper-large-v3-mlx"
+
+# Eigener Modellordner der App (in Tests ersetzbar).
+MODELS_DIR = os.path.expanduser("~/Library/Application Support/voxprompt/Modelle")
+_MARKER = ".vollständig"
+# Puffer über dem reinen Download-Bedarf, damit die Platte nicht randvoll wird.
+_SPACE_RESERVE = 1 << 30
 
 # Callback: (label, done_bytes, total_bytes). total kann 0 sein (unbekannt).
 ProgressCb = Callable[[str, int, int], None]
@@ -64,69 +88,79 @@ def required_models(config: dict) -> dict[str, str]:
     return models
 
 
-def split_repo(spec: str) -> tuple[str, str]:
-    """Zerlegt "org/name" oder "org/name/unterordner" in (Repo-ID, Unterordner).
+def parse_spec(spec: str) -> tuple[str, str, str | None]:
+    """Zerlegt "org/name[/unterordner][@commit]" in (Repo-ID, Unterordner, Commit oder None).
 
     HF-Repo-IDs haben genau einen Schrägstrich; alles danach ist ein Ordner im Repo.
     So lässt sich nur ein Teil eines Repos laden (z. B. die MLX-Fassung von Laya).
     """
+    spec, _, revision = spec.strip().partition("@")
     parts = spec.strip("/").split("/")
-    return "/".join(parts[:2]), "/".join(parts[2:])
+    return "/".join(parts[:2]), "/".join(parts[2:]), (revision or None)
 
 
-def _patterns(subdir: str) -> list[str] | None:
-    return [f"{subdir}/*"] if subdir else None
+def split_repo(spec: str) -> tuple[str, str]:
+    """(Repo-ID, Unterordner) einer Modellangabe, ohne Commit."""
+    repo, subdir, _ = parse_spec(spec)
+    return repo, subdir
+
+
+def _model_root(repo: str) -> str:
+    """Eigener Ordner eines Repos: <MODELS_DIR>/org--name."""
+    return os.path.join(MODELS_DIR, repo.replace("/", "--"))
+
+
+def _marker_name(subdir: str) -> str:
+    return _MARKER + ("-" + subdir.replace("/", "_") if subdir else "")
 
 
 def local_path(spec: str) -> str:
-    """Lokales Verzeichnis eines vollständig geladenen Modells (ohne Netz).
+    """Ordner eines vollständig installierten Modells (ohne Netz); wirft, wenn es fehlt.
 
-    Wirft FileNotFoundError, wenn es fehlt oder nur teilweise geladen ist. Ein
-    abgebrochener Download hinterlässt eine Fassung mit Config und Tokenizer, aber
-    ohne (alle) Gewichte; snapshot_download(local_files_only=True) liefert sie
-    trotzdem. Sie darf nicht als vorhanden gelten, sonst lädt die App nie nach und
-    jedes Diktat scheitert am Sprachmodell.
+    Lokale Ordner (Entwicklung) gelten wie angegeben. Sonst zählt nur der eigene
+    Modellordner, und nur mit Vollständigkeits-Markierung: ein abgebrochener Download
+    darf nie als vorhanden gelten. Mit Commit genau diese Fassung (Präfix genügt),
+    ohne Commit die zuletzt installierte.
     """
     if is_local_path(spec):
         return os.path.expanduser(spec)
-    repo, subdir = split_repo(spec)
-    try:
-        root = snapshot_download(repo, allow_patterns=_patterns(subdir), local_files_only=True)
-    except Exception:
-        root = None
-    if root is None or not _looks_complete(os.path.join(root, subdir) if subdir else root):
-        # "main" fehlt, zeigt auf eine neuere Fassung, zu der (noch) nichts geladen ist
-        # (z. B. nach einer geänderten Modellkarte), oder der Download war unvollständig.
-        # Dann eine bereits vollständig geladene ältere Fassung nehmen.
-        root = _cached_snapshot_with(repo, subdir)
-        if root is None:
-            raise FileNotFoundError(f"{spec}: nicht (vollständig) im Hugging-Face-Cache")
-    return os.path.join(root, subdir) if subdir else root
+    repo, subdir, revision = parse_spec(spec)
+    root = _model_root(repo)
+    marker = _marker_name(subdir)
+    found = []
+    if os.path.isdir(root):
+        for name in os.listdir(root):
+            if revision and not name.startswith(revision):
+                continue
+            m = os.path.join(root, name, marker)
+            if os.path.isfile(m):
+                found.append((os.path.getmtime(m), os.path.join(root, name)))
+    if not found:
+        raise FileNotFoundError(f"{spec}: nicht (vollständig) installiert")
+    rev_dir = max(found)[1]
+    return os.path.join(rev_dir, subdir) if subdir else rev_dir
 
 
 def has_partial_download(spec: str) -> bool:
-    """True, wenn schon Teile des Modells im Cache liegen (abgebrochener Download).
+    """True, wenn schon Teile des Modells im eigenen Ordner liegen (abgebrochen).
 
-    Ein erneuter Download setzt dort fort: fertige Dateien überspringt
-    snapshot_download, angefangene (*.incomplete) lädt es weiter.
+    Ein erneuter Anlauf setzt dort fort: fertige Dateien bleiben, *.part wird weitergeladen.
     """
     if is_local_path(spec):
         return False
-    blobs = os.path.join(_repo_cache_dir(spec), "blobs")
-    return os.path.isdir(blobs) and any(os.scandir(blobs))
+    root = _model_root(split_repo(spec)[0])
+    return any(files for _r, _d, files in os.walk(root))
 
 
-def _cached_snapshot_with(repo: str, subdir: str) -> str | None:
-    """Neueste Fassung im Cache, die den Unterordner (bzw. überhaupt Dateien) enthält."""
-    snaps = os.path.join(_repo_cache_dir(repo), "snapshots")
-    if not os.path.isdir(snaps):
-        return None
-    found = []
-    for name in os.listdir(snaps):
-        target = os.path.join(snaps, name, subdir) if subdir else os.path.join(snaps, name)
-        if _looks_complete(target):
-            found.append((os.path.getmtime(os.path.join(snaps, name)), os.path.join(snaps, name)))
-    return max(found)[1] if found else None
+def available_in_hf_cache(spec: str) -> bool:
+    """True, wenn das Modell vollständig im Hugging-Face-Cache liegt (dann meist ohne Download).
+
+    Bewusst ohne Commit: übernommen wird per Prüfsumme, auch aus einer anderen Fassung.
+    """
+    if is_local_path(spec):
+        return False
+    repo, subdir, _revision = parse_spec(spec)
+    return _hf_snapshot(repo, subdir, None) is not None
 
 
 def _looks_complete(model_dir: str) -> bool:
@@ -164,54 +198,121 @@ def is_local_path(repo: str) -> bool:
     return os.path.isdir(os.path.expanduser(repo))
 
 
-def is_cached(repo: str) -> bool:
-    """True, wenn das Modell lokal verfügbar ist (kein Netz).
-
-    Lokaler Ordner -> vorhanden. Sonst: liegt der vollständige HF-Snapshot im Cache?
-    """
-    if is_local_path(repo):
-        return True
+def is_cached(spec: str) -> bool:
+    """True, wenn das Modell einsatzbereit ist (lokaler Ordner oder vollständig installiert)."""
     try:
-        local_path(repo)
+        local_path(spec)
         return True
     except Exception:
         return False
 
 
 def missing_models(config: dict) -> list[tuple[str, str]]:
-    """[(Anzeigename, Repo)] der Modelle, die noch nicht lokal vorhanden sind."""
-    return [(name, repo) for name, repo in required_models(config).items() if not is_cached(repo)]
+    """[(Anzeigename, Modellangabe)] der Modelle, die noch nicht installiert sind."""
+    return [(name, spec) for name, spec in required_models(config).items() if not is_cached(spec)]
+
+
+# --- Hugging-Face-Cache (nur lesen) ---
 
 
 def _repo_cache_dir(spec: str) -> str:
-    """Cache-Verzeichnis eines Repos: <HF_HUB_CACHE>/models--org--name."""
+    """HF-Cache-Verzeichnis eines Repos: <HF_HUB_CACHE>/models--org--name."""
     repo, _ = split_repo(spec)
     return os.path.join(HF_HUB_CACHE, "models--" + repo.replace("/", "--"))
 
 
-def _blobs_size(repo: str) -> int:
-    """Bisher heruntergeladene Bytes = Größe des blobs/-Verzeichnisses (echte Daten,
-    keine Symlinks). Erfasst auch *.incomplete-Teildateien während des Downloads."""
-    blobs = os.path.join(_repo_cache_dir(repo), "blobs")
-    total = 0
-    for root, _dirs, files in os.walk(blobs):
-        for name in files:
-            try:
-                total += os.lstat(os.path.join(root, name)).st_size
-            except OSError:
-                pass
-    return total
+def _hf_snapshot(repo: str, subdir: str, revision: str | None) -> str | None:
+    """Vollständige Fassung im HF-Cache: der Commit, sonst (ohne Commit) main oder die neueste."""
+    snaps = os.path.join(_repo_cache_dir(repo), "snapshots")
+    if not os.path.isdir(snaps):
+        return None
+    names = os.listdir(snaps)
+    if revision:
+        names = [n for n in names if n.startswith(revision)]
+    else:
+        try:
+            with open(os.path.join(_repo_cache_dir(repo), "refs", "main")) as f:
+                main = f.read().strip()
+            names.sort(key=lambda n: (n == main, os.path.getmtime(os.path.join(snaps, n))))
+        except OSError:
+            names.sort(key=lambda n: os.path.getmtime(os.path.join(snaps, n)))
+    for name in reversed(names):
+        snap = os.path.join(snaps, name)
+        if _looks_complete(os.path.join(snap, subdir) if subdir else snap):
+            return snap
+    return None
+
+
+def _hf_blob(repo: str, entry: "FileEntry") -> str | None:
+    """Datei im HF-Cache mit derselben Prüfsumme (dort heißen Blobs nach ihr), sonst None."""
+    blob = os.path.join(_repo_cache_dir(repo), "blobs", entry.digest)
+    return blob if os.path.isfile(blob) and os.path.getsize(blob) == entry.size else None
+
+
+# --- Dateien, Prüfsummen, Klonen ---
+
+
+@dataclass(frozen=True)
+class FileEntry:
+    path: str     # relativ zum Repo, z. B. "mlx/model.safetensors"
+    size: int
+    kind: str     # "sha256" (LFS) oder "git-sha1" (normale Git-Datei)
+    digest: str
+
+
+def _entry_from_sibling(s) -> FileEntry:
+    if s.lfs is not None:
+        return FileEntry(s.rfilename, s.lfs.size or s.size, "sha256", s.lfs.sha256)
+    return FileEntry(s.rfilename, s.size, "git-sha1", s.blob_id)
+
+
+def _digest(path: str, kind: str) -> str:
+    h = hashlib.sha256() if kind == "sha256" else hashlib.sha1()
+    if kind == "git-sha1":
+        h.update(b"blob %d\0" % os.path.getsize(path))
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(8 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _verify(path: str, entry: FileEntry) -> bool:
+    return os.path.getsize(path) == entry.size and _digest(path, entry.kind) == entry.digest
+
+
+_libc = None
+
+
+def _clone(src: str, dst: str) -> None:
+    """APFS-Klon (teilt die Blöcke, belegt keinen Platz); anderes Volume -> echte Kopie."""
+    global _libc
+    try:
+        import ctypes
+        import ctypes.util
+
+        if _libc is None:
+            _libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        if _libc.clonefile(os.fsencode(os.path.realpath(src)), os.fsencode(dst), 0) == 0:
+            return
+    except (OSError, AttributeError):
+        pass
+    shutil.copyfile(src, dst)
+
+
+def _same_volume(a: str, b: str) -> bool:
+    try:
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return False
 
 
 # --- Download: fortsetzbar, mit Hänger-Timeout und Wiederholungen ---
 #
-# huggingface_hub (1.x) kann einen abgebrochenen Download einer Datei nicht fortsetzen:
-# jeder Versuch schreibt in eine Temp-Datei mit Zufallsnamen und löscht sie beim Fehler,
+# huggingface_hub (1.x) kann einen abgebrochenen Download einer Datei nicht fortsetzen
+# (jeder Versuch schreibt in eine Temp-Datei mit Zufallsnamen und löscht sie beim Fehler),
 # und der Xet-Downloader hat keinen Timeout (hängt bei schlechtem WLAN beliebig lange).
-# Deshalb laden wir die großen LFS-Dateien (Gewichte, Tokenizer) selbst: per HTTP-Range
-# in eine bleibende Teil-Datei blobs/<sha256>.part, die über Versuche und App-Neustarts
-# hinweg weiterwächst, und prüfen am Ende die SHA-256. Die kleinen Dateien (Config,
-# README, …) lädt weiter snapshot_download.
+# Deshalb lädt die App selbst: per HTTP-Range in eine bleibende Teil-Datei <datei>.part,
+# die über Versuche und App-Neustarts hinweg weiterwächst.
 
 # Kommt so lange kein Byte an, gilt die Verbindung als hängend -> neuer Versuch.
 STALL_TIMEOUT_S = 30
@@ -248,6 +349,7 @@ def _resumable_get(url: str, part: str, size: int) -> None:
             os.remove(part)
             have = 0
         headers = build_hf_headers()
+        headers["Accept-Encoding"] = "identity"  # Bytes exakt wie auf dem Hub (Range + Prüfsumme)
         if have:
             headers["Range"] = f"bytes={have}-"
         got = 0
@@ -284,38 +386,6 @@ def _resumable_get(url: str, part: str, size: int) -> None:
         _sleep(_BACKOFF_S[min(fails, len(_BACKOFF_S)) - 1])
 
 
-def _sha256(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(8 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
-def _fetch_large(repo_id: str, revision: str, filename: str, size: int, sha256: str) -> None:
-    """Lädt eine LFS-Datei fortsetzbar in den HF-Cache (Blob + Snapshot-Link wie hf es tut)."""
-    cache = _repo_cache_dir(repo_id)
-    blob = os.path.join(cache, "blobs", sha256)
-    link = os.path.join(cache, "snapshots", revision, filename)
-    os.makedirs(os.path.dirname(blob), exist_ok=True)
-    os.makedirs(os.path.dirname(link), exist_ok=True)
-    if not (os.path.isfile(blob) and os.path.getsize(blob) == size):
-        part = blob + ".part"
-        url = hf_hub_url(repo_id, filename, revision=revision)
-        for attempt in (1, 2):
-            _resumable_get(url, part, size)
-            if _sha256(part) == sha256:
-                break
-            os.remove(part)  # beschädigt -> einmal komplett neu
-            print(f"[voxprompt] Prüfsumme falsch: {filename}, lade neu", flush=True)
-        else:
-            raise PermanentDownloadError(f"{filename}: Prüfsumme stimmt nach zwei Downloads nicht")
-        os.replace(part, blob)
-    if os.path.islink(link) or os.path.exists(link):
-        os.remove(link)
-    os.symlink(os.path.relpath(blob, os.path.dirname(link)), link)
-
-
 def _retry(fn, what: str):
     """Führt fn mit Wiederholungen bei Netzfehlern aus (für Metadaten und kleine Dateien)."""
     from huggingface_hub.errors import (
@@ -336,59 +406,192 @@ def _retry(fn, what: str):
             _sleep(_BACKOFF_S[min(attempt, len(_BACKOFF_S)) - 1])
 
 
-def download_model(name: str, repo: str, on_progress: ProgressCb) -> None:
-    """Lädt ein Modell von Hugging Face und meldet den Fortschritt über on_progress.
+# --- Installation ---
 
-    Bricht die Verbindung ab oder hängt sie (STALL_TIMEOUT_S ohne Daten), wird an der
-    Abbruchstelle fortgesetzt; auch nach einem App-Neustart, weil die Teil-Datei im
-    Cache bleibt. Gibt erst nach MAX_ATTEMPTS_WITHOUT_PROGRESS Versuchen ohne jeden
-    Fortschritt auf (ConnectionError). Danach wird geprüft, ob das Modell vollständig
-    ist (sonst FileNotFoundError statt „Modelle bereit“).
 
-    Fortschritt: ein Poller misst die wachsende blobs/-Größe (inkl. Teil-Dateien) gegen
-    die Gesamtgröße.
-    """
-    repo_id, subdir = split_repo(repo)
-    info = _retry(lambda: HfApi().model_info(repo_id, files_metadata=True), f"{name}: Metadaten")
-    revision = info.sha
-    files = [s for s in (info.siblings or [])
+def _remote_files(repo: str, subdir: str, revision: str | None, name: str) -> tuple[str, list[FileEntry]]:
+    """Dateiliste des Commits vom Hub (Größe + Prüfsumme je Datei)."""
+    info = _retry(
+        lambda: HfApi().model_info(repo, revision=revision, files_metadata=True),
+        f"{name}: Dateiliste",
+    )
+    files = [_entry_from_sibling(s) for s in (info.siblings or [])
              if not subdir or s.rfilename.startswith(subdir + "/")]
-    large = [s for s in files if s.lfs is not None]
-    total = sum((s.size or 0) for s in files)
+    if not files:
+        raise PermanentDownloadError(f"{name}: keine Dateien in {repo}/{subdir}")
+    return info.sha, files
+
+
+def _cached_files(repo: str, subdir: str, revision: str | None) -> tuple[str, list[FileEntry]] | None:
+    """Dateiliste aus einer vollständigen Fassung im HF-Cache (für die Übernahme ohne Netz).
+
+    Die Blobs heißen dort nach ihrer Prüfsumme: 64 Zeichen = SHA-256, 40 = Git-SHA-1.
+    """
+    snap = _hf_snapshot(repo, subdir, revision)
+    if snap is None:
+        return None
+    files = []
+    base = os.path.join(snap, subdir) if subdir else snap
+    for root, _dirs, names in os.walk(base):
+        for n in names:
+            full = os.path.join(root, n)
+            digest = os.path.basename(os.path.realpath(full))
+            kind = {64: "sha256", 40: "git-sha1"}.get(len(digest))
+            if kind is None:
+                return None  # kein üblicher HF-Cache-Aufbau -> lieber laden
+            files.append(FileEntry(os.path.relpath(full, snap), os.path.getsize(full), kind, digest))
+    return os.path.basename(snap), files
+
+
+def _dir_size(path: str) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for n in files:
+            try:
+                total += os.lstat(os.path.join(root, n)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _local_sources(repo: str, rev_dir: str, entry: FileEntry) -> list[str]:
+    """Vorhandene Dateien, die dieselbe sein könnten: HF-Cache, ältere eigene Fassungen."""
+    found = []
+    blob = _hf_blob(repo, entry)
+    if blob:
+        found.append(blob)
+    root = os.path.dirname(rev_dir)
+    if os.path.isdir(root):
+        for other in os.listdir(root):
+            cand = os.path.join(root, other, entry.path)
+            if (os.path.join(root, other) != rev_dir and os.path.isfile(cand)
+                    and os.path.getsize(cand) == entry.size):
+                found.append(cand)
+    return found
+
+
+def _check_space(repo: str, rev_dir: str, files: list[FileEntry]) -> None:
+    """Vorab: reicht der Platz für das, was weder da ist noch geklont werden kann?"""
+    need = 0
+    for e in files:
+        if os.path.isfile(os.path.join(rev_dir, e.path)):
+            continue
+        sources = _local_sources(repo, rev_dir, e)
+        if sources and _same_volume(sources[0], rev_dir):
+            continue  # Klon kostet nichts
+        part = os.path.join(rev_dir, e.path + ".part")
+        need += e.size - (os.path.getsize(part) if os.path.exists(part) else 0)
+    free = shutil.disk_usage(rev_dir).free
+    if need and free < need + _SPACE_RESERVE:
+        raise PermanentDownloadError(
+            f"Nicht genug Speicherplatz: {need / 1e9:.1f} GB nötig, {free / 1e9:.1f} GB frei"
+        )
+
+
+def _install_file(repo: str, revision: str, rev_dir: str, entry: FileEntry,
+                  online: bool) -> str:
+    """Legt eine Datei geprüft in den eigenen Ordner. Rückgabe: "da", "klon" oder "download"."""
+    target = os.path.join(rev_dir, entry.path)
+    if os.path.isfile(target) and os.path.getsize(target) == entry.size:
+        return "da"  # liegt nur dort, wenn sie schon geprüft wurde
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    tmp = target + ".klon"
+    for src in _local_sources(repo, rev_dir, entry):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(tmp)
+        try:
+            _clone(src, tmp)
+        except OSError as exc:
+            print(f"[voxprompt] Übernahme von {src} fehlgeschlagen: {exc}", flush=True)
+            continue
+        if _verify(tmp, entry):
+            os.replace(tmp, target)
+            return "klon"
+        print(f"[voxprompt] {src}: Prüfsumme passt nicht, nicht übernommen", flush=True)
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(tmp)
+    if not online:
+        raise ConnectionError(f"{entry.path}: nicht im Cache und kein Netz")
+    part = target + ".part"
+    url = hf_hub_url(repo, entry.path, revision=revision)
+    for _attempt in (1, 2):
+        _resumable_get(url, part, entry.size)
+        if _verify(part, entry):
+            os.replace(part, target)
+            return "download"
+        os.remove(part)  # beschädigt -> einmal komplett neu
+        print(f"[voxprompt] Prüfsumme falsch: {entry.path}, lade neu", flush=True)
+    raise PermanentDownloadError(f"{entry.path}: Prüfsumme stimmt nach zwei Downloads nicht")
+
+
+def _remove_other_revisions(root: str, keep: str) -> None:
+    """Ältere Fassungen im EIGENEN Ordner löschen, sobald die neue vollständig ist."""
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        if path != keep and os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+            print(f"[voxprompt] alte Modellfassung entfernt: {path}", flush=True)
+
+
+def download_model(name: str, spec: str, on_progress: ProgressCb) -> dict[str, int]:
+    """Installiert ein Modell in den eigenen Ordner; Rückgabe: Bytes je Quelle.
+
+    Bevorzugt vorhandene Dateien (HF-Cache, ältere Fassung) per Klon, lädt den Rest
+    fortsetzbar. Ohne Netz geht es nur, wenn der HF-Cache die Fassung vollständig hat.
+    Bricht die Verbindung ab, bleibt Geladenes erhalten (ConnectionError; der nächste
+    Anlauf setzt fort). Erst wenn alle Dateien geprüft sind, gilt das Modell als
+    vollständig (Markierung).
+    """
+    if is_local_path(spec):
+        return {}
+    repo, subdir, revision = parse_spec(spec)
+    online = True
+    try:
+        revision, files = _remote_files(repo, subdir, revision, name)
+    except PermanentDownloadError:
+        raise
+    except Exception as exc:
+        cached = _cached_files(repo, subdir, revision)
+        if cached is None:
+            raise
+        print(f"[voxprompt] {name}: Hub nicht erreichbar ({exc}), übernehme aus dem HF-Cache",
+              flush=True)
+        revision, files = cached
+        online = False
+    rev_dir = os.path.join(_model_root(repo), revision)
+    os.makedirs(rev_dir, exist_ok=True)
+    _check_space(repo, rev_dir, files)
+    total = sum(e.size for e in files)
     stop = threading.Event()
 
     def poll() -> None:
         while not stop.is_set():
-            done = _blobs_size(repo)
-            on_progress(name, min(done, total) if total else done, total)
+            on_progress(name, min(_dir_size(rev_dir), total), total)
             stop.wait(0.5)
 
     poller = threading.Thread(target=poll, daemon=True)
     poller.start()
+    stats = {"da": 0, "klon": 0, "download": 0}
     try:
-        _retry(lambda: snapshot_download(
-            repo_id, revision=revision, allow_patterns=_patterns(subdir),
-            ignore_patterns=[s.rfilename for s in large] or None,
-        ), f"{name}: kleine Dateien")
-        for s in large:
-            _fetch_large(repo_id, revision, s.rfilename, s.size, s.lfs.sha256)
-        # Wie snapshot_download mit revision="main": main zeigt auf die geladene Fassung.
-        refs = os.path.join(_repo_cache_dir(repo_id), "refs")
-        os.makedirs(refs, exist_ok=True)
-        with open(os.path.join(refs, "main"), "w") as f:
-            f.write(revision)
+        for e in files:
+            stats[_install_file(repo, revision, rev_dir, e, online)] += e.size
     finally:
         stop.set()
         poller.join(timeout=1)
-    local_path(repo)  # wirft, wenn trotz Download etwas fehlt
-    final = total or _blobs_size(repo)
-    on_progress(name, final, final)  # sicher 100 %
+    with open(os.path.join(rev_dir, _marker_name(subdir)), "w", encoding="utf-8") as f:
+        json.dump({"repo": repo, "subdir": subdir, "revision": revision,
+                   "files": len(files), "bytes": total}, f)
+    _remove_other_revisions(_model_root(repo), rev_dir)
+    on_progress(name, total, total)  # sicher 100 %
+    print(f"[voxprompt] {name} installiert: {stats['klon'] / 1e9:.2f} GB übernommen, "
+          f"{stats['download'] / 1e9:.2f} GB geladen", flush=True)
+    return stats
 
 
 def download_models(models: list[tuple[str, str]], on_progress: ProgressCb) -> None:
-    """Lädt mehrere Modelle nacheinander herunter."""
-    for name, repo in models:
-        download_model(name, repo, on_progress)
+    """Installiert mehrere Modelle nacheinander."""
+    for name, spec in models:
+        download_model(name, spec, on_progress)
 
 
 _session_caches_installed = False

@@ -192,7 +192,7 @@ def test_waehrend_download_kein_zweiter_download(vox, monkeypatch, tmp_path) -> 
                         lambda _c: pytest.fail("darf während des Downloads nicht neu prüfen"))
     vox._process(_wav(tmp_path), Mode.CLEANUP, "de")
     assert clipboard == ["ein satz zum testen"]
-    assert notes[0] == "Sprachmodell wird noch geladen – Rohtext kopiert"
+    assert notes[0] == "Modelle werden noch geladen – Rohtext kopiert"
 
 
 def test_llm_fehler_ohne_fehlendes_modell_wie_bisher(vox, monkeypatch, tmp_path) -> None:
@@ -238,3 +238,74 @@ def test_download_endgueltiger_fehler_ohne_wiederholung(vox, monkeypatch) -> Non
     vox._download_models()
     assert notes == ["Modell-Download fehlgeschlagen"]
     assert vox._models_ready is False and vox._downloading is False
+
+
+# --- Eigener Modellordner: Start und fehlendes Whisper ---
+
+
+def _warte(cond) -> None:
+    import time
+    for _ in range(100):
+        if cond():
+            return
+        time.sleep(0.01)
+
+
+def test_start_uebernimmt_aus_hf_ohne_dialog(vox, monkeypatch) -> None:
+    vox._missing_models = [("Sprachmodell", "org/llm@rev1")]
+    monkeypatch.setattr(app_mod.models, "available_in_hf_cache", lambda _s: True)
+    monkeypatch.setattr(app_mod.rumps, "alert", lambda *a, **k: pytest.fail("kein Dialog erwartet"))
+    started: list = []
+    monkeypatch.setattr(app_mod.models, "download_models", lambda m, _cb: started.append(m))
+    notes: list[str] = []
+    monkeypatch.setattr(vox, "_notify", lambda title, msg: notes.append(title))
+    monkeypatch.setattr(vox, "_get_laya", lambda: None)
+    vox._first_run_check(app_mod.rumps.Timer(lambda _t: None, 1))
+    _warte(lambda: vox._models_ready)
+    assert started == [[("Sprachmodell", "org/llm@rev1")]]
+    assert notes[0] == "Modelle werden übernommen" and vox._models_ready is True
+
+
+def test_start_mit_download_zeigt_dialog(vox, monkeypatch) -> None:
+    vox._missing_models = [("Sprachmodell", "org/llm@rev1")]
+    monkeypatch.setattr(app_mod.models, "available_in_hf_cache", lambda _s: False)
+    alerts: list = []
+    monkeypatch.setattr(app_mod.rumps, "alert", lambda **k: alerts.append(k["message"]))
+    monkeypatch.setattr(app_mod.models, "download_models", lambda m, _cb: None)
+    monkeypatch.setattr(vox, "_notify", lambda *a: None)
+    monkeypatch.setattr(vox, "_get_laya", lambda: None)
+    vox._first_run_check(app_mod.rumps.Timer(lambda _t: None, 1))
+    _warte(lambda: vox._models_ready)
+    assert len(alerts) == 1 and "Beim ersten Start" in alerts[0]
+
+
+def test_whisper_kommt_aus_dem_eigenen_ordner(vox, monkeypatch, tmp_path) -> None:
+    seen: dict = {}
+    monkeypatch.setattr(app_mod.audio, "contains_speech", lambda *a, **k: True)
+    monkeypatch.setattr(app_mod.output, "to_clipboard", lambda _t: None)
+    monkeypatch.setattr(app_mod.modes, "process", lambda *a, **k: "ok")
+
+    def fake_transcribe(wav, model, language):
+        seen["model"] = model
+        return "ein satz"
+
+    monkeypatch.setattr(app_mod.transcribe, "transcribe", fake_transcribe)
+    vox._process(_wav(tmp_path), Mode.CLEANUP, "de")
+    assert seen["model"].startswith(app_mod.models.MODELS_DIR)  # Pfad, keine Repo-ID
+
+
+def test_fehlendes_whisper_startet_nachladen(vox, monkeypatch, tmp_path) -> None:
+    import shutil
+    shutil.rmtree(app_mod.models.MODELS_DIR)  # Whisper weg (z. B. Ordner gelöscht)
+    monkeypatch.setattr(app_mod.audio, "contains_speech", lambda *a, **k: True)
+    monkeypatch.setattr(app_mod.models, "missing_models",
+                        lambda _c: [("Spracherkennung", app_mod.models.DEFAULT_WHISPER)])
+    started: list = []
+    monkeypatch.setattr(app_mod.models, "download_models", lambda m, _cb: started.append(m))
+    notes: list[str] = []
+    monkeypatch.setattr(vox, "_notify", lambda title, msg: notes.append(title))
+    monkeypatch.setattr(vox, "_get_laya", lambda: None)
+    vox._process(_wav(tmp_path), Mode.CLEANUP, "de")
+    _warte(lambda: started)
+    assert notes[0] == "Modell unvollständig – nichts transkribiert"
+    assert started == [[("Spracherkennung", app_mod.models.DEFAULT_WHISPER)]]

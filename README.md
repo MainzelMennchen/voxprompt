@@ -29,8 +29,8 @@ After releasing, the recording is transcribed (mlx-whisper, German enforced), po
 depending on the mode, and the result is placed **on the clipboard**; a notification says
 "Text ready". Then paste it with ⌘V (or via auto-paste, see below).
 
-> On the **first** run, mlx-whisper downloads the `whisper-large-v3-mlx` model (~3 GB) from
-> Hugging Face. This takes a few minutes once, after which it is cached. A
+> On the **first** run, voxprompt downloads the `whisper-large-v3-mlx` model (~3 GB) from
+> Hugging Face into its own model folder (see below). This takes a few minutes once. A
 > smaller/faster model can be set in [config.toml](config.toml) (`whisper_model`),
 > e.g. `mlx-community/whisper-tiny-mlx` for a quick try.
 
@@ -88,8 +88,21 @@ On the very first launch, voxprompt downloads the required models (speech recogn
 the language model with `inprocess`; several GB) from Hugging Face. A dialog
 explains this, progress appears as `⬇ %` in the menu bar icon, and afterwards a
 notification says "Models ready". The app launch itself stays fast: the models are loaded
-**lazily** into memory on the first dictation and kept there. If the models are
-already in the HF cache, the download is skipped.
+**lazily** into memory on the first dictation and kept there.
+
+The models live in the app's own folder, `~/Library/Application Support/voxprompt/Modelle`
+(one subfolder per model and commit). To remove them, delete that folder after quitting
+the app; it reloads them on the next launch.
+
+- **Already in the Hugging Face cache?** Files that are already in `~/.cache/huggingface`
+  with the same checksum are taken over as an APFS clone: no download, no extra disk space,
+  no dialog. The Hugging Face cache is only read, never changed.
+- **Interrupted download:** continues where it stopped, also after a restart of the app;
+  if the connection hangs, voxprompt retries automatically (`↓ % ⏸` in the menu bar).
+- **Integrity:** every file is checked against its checksum; a model only counts as
+  installed when all files are verified.
+- **Fixed model versions:** the bundled config pins each model to a commit
+  (`org/name@commit`), so an app version always uses the model it was tested with.
 
 ## LLM backend: endpoint vs. inprocess
 
