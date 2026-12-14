@@ -56,7 +56,7 @@ max_recording_seconds = 120
 # Nach so vielen Minuten ohne Diktat werden Whisper, das Sprachmodell und Laya
 # entladen (Speicher zurück ans System). Das nächste Diktat lädt sie neu und dauert
 # dadurch einmalig ein paar Sekunden länger. 0 = nie entladen.
-unload_after_minutes = 5
+unload_after_minutes = 10
 
 [output]
 auto_paste = false

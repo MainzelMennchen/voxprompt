@@ -45,8 +45,8 @@ def vox(monkeypatch):
     return v
 
 
-def test_default_5_minuten_und_abschaltbar(monkeypatch) -> None:
-    assert _make_vox(monkeypatch)._unload_after_s == 300
+def test_default_10_minuten_und_abschaltbar(monkeypatch) -> None:
+    assert _make_vox(monkeypatch)._unload_after_s == 600
     assert _make_vox(monkeypatch, {"unload_after_minutes": 0})._unload_after_s == 0
 
 
@@ -68,7 +68,7 @@ def test_timer_erst_nach_leerlaufzeit_und_nur_einmal(vox, monkeypatch) -> None:
     monkeypatch.setattr(app_mod.time, "monotonic", lambda: now[0])
     vox._mark_activity()
 
-    now[0] += 299
+    now[0] += 599
     vox._check_idle_unload(None)
     assert calls == []
     now[0] += 2
@@ -77,7 +77,7 @@ def test_timer_erst_nach_leerlaufzeit_und_nur_einmal(vox, monkeypatch) -> None:
     assert calls == [1]  # nur einmal pro Leerlaufphase
 
     vox._mark_activity()  # neues Diktat -> Zähler von vorn
-    now[0] += 301
+    now[0] += 601
     vox._check_idle_unload(None)
     assert calls == [1, 1]
 

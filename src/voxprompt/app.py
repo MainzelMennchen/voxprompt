@@ -266,7 +266,7 @@ class VoxPromptApp(rumps.App):
         # (RAM/Metal-Speicher zurück ans System); das nächste Diktat lädt sie neu.
         # 0 = nie entladen.
         mem_cfg = config.get("memory", {})
-        self._unload_after_s = max(0.0, float(mem_cfg.get("unload_after_minutes", 5))) * 60
+        self._unload_after_s = max(0.0, float(mem_cfg.get("unload_after_minutes", 10))) * 60
         self._last_activity = time.monotonic()
         self._idle_unloaded = False
         self._idle_timer = rumps.Timer(self._check_idle_unload, 15)
