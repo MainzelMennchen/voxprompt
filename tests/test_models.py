@@ -176,6 +176,7 @@ def test_teil_datei_ueberlebt_neustart(tmp_path, monkeypatch) -> None:
     """Liegt schon eine Teil-Datei da (App-Neustart), wird nur der Rest geladen."""
     part = tmp_path / "x.part"
     part.write_bytes(DATA[:2000])
+    (tmp_path / "x.part.sicher").write_text("2000")  # so viel stand sicher auf der Platte
     seen = _server(monkeypatch, [])
     models._resumable_get("https://hub/x", str(part), len(DATA))
     assert part.read_bytes() == DATA
@@ -193,6 +194,7 @@ def test_server_ignoriert_range(tmp_path, monkeypatch) -> None:
 def test_ohne_fortschritt_aufgeben_teil_datei_bleibt(tmp_path, monkeypatch) -> None:
     part = tmp_path / "x.part"
     part.write_bytes(DATA[:100])
+    (tmp_path / "x.part.sicher").write_text("100")
     plan = [("dead", None)] * models.MAX_ATTEMPTS_WITHOUT_PROGRESS
     seen = _server(monkeypatch, plan)
     with pytest.raises(ConnectionError):
@@ -448,3 +450,94 @@ def test_fortschritt_endet_bei_100_prozent(monkeypatch) -> None:
     progress = []
     models.download_model("LLM", "org/llm@rev1", lambda *a: progress.append(a))
     assert progress[-1] == ("LLM", len(CONFIG) + len(GEWICHTE), len(CONFIG) + len(GEWICHTE))
+
+
+# --- Absicherung gegen Stromausfall, Selbstreparatur, Aufräumen ---
+
+
+def test_fortsetzen_nur_ab_sicher_geschriebenem_stand(tmp_path, monkeypatch) -> None:
+    """Nach einem Stromausfall kann hinter dem gesicherten Stand Unsinn stehen: verwerfen."""
+    part = tmp_path / "x.part"
+    part.write_bytes(DATA[:1500] + b"\0" * 500)   # 500 Bytes nie wirklich geschrieben
+    (tmp_path / "x.part.sicher").write_text("1500")
+    seen = _server(monkeypatch, [])
+    models._resumable_get("https://hub/x", str(part), len(DATA))
+    assert seen == ["bytes=1500-"] and part.read_bytes() == DATA
+
+
+def test_teil_datei_ohne_vermerk_beginnt_neu(tmp_path, monkeypatch) -> None:
+    part = tmp_path / "x.part"
+    part.write_bytes(DATA[:700])
+    seen = _server(monkeypatch, [])
+    models._resumable_get("https://hub/x", str(part), len(DATA))
+    assert seen == [None] and part.read_bytes() == DATA
+
+
+def test_vermerk_waechst_beim_download(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(models, "_SYNC_EVERY", 512)
+    _server(monkeypatch, [("cut", 1300), ("dead", None)] + [("dead", None)] * 10)
+    part = tmp_path / "x.part"
+    with pytest.raises(ConnectionError):
+        models._resumable_get("https://hub/x", str(part), len(DATA))
+    assert (tmp_path / "x.part.sicher").read_text() == "1300"  # beim Abbruch gesichert
+    assert part.stat().st_size == 1300
+
+
+def test_selbstreparatur_ersetzt_nur_die_kaputte_datei(monkeypatch) -> None:
+    _hub(monkeypatch, MODELL)
+    models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    path = models.local_path("org/llm@rev1")
+    with open(os.path.join(path, "model.safetensors"), "r+b") as f:
+        f.write(b"\xff" * 10)                    # Inhalt kaputt, Größe gleich
+    assert models.verify_installed("org/llm@rev1") == ["model.safetensors"]
+    assert models.is_cached("org/llm@rev1") is False  # fehlt jetzt -> App lädt nach
+    seen = _hub(monkeypatch, MODELL)
+    stats = models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    assert seen == ["model.safetensors"] and stats["da"] == len(CONFIG)
+    assert models.verify_installed("org/llm@rev1") == []
+
+
+def test_ohne_netz_sofort_aus_hf_cache(monkeypatch) -> None:
+    _hf_cache(MODELL)
+    calls = []
+    _hub(monkeypatch, MODELL, offline=True)
+    orig = models.HfApi
+    monkeypatch.setattr(models, "HfApi", lambda: (calls.append(1), orig())[1])
+    monkeypatch.setattr(models, "_sleep", lambda s: pytest.fail("darf nicht warten"))
+    models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    assert len(calls) == 1 and models.is_cached("org/llm@rev1")
+
+
+def test_ohne_hf_cache_weiter_mit_wiederholungen(monkeypatch) -> None:
+    calls = []
+    _hub(monkeypatch, MODELL, offline=True)
+    orig = models.HfApi
+    monkeypatch.setattr(models, "HfApi", lambda: (calls.append(1), orig())[1])
+    with pytest.raises(httpx.ConnectError):
+        models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    assert len(calls) == models.MAX_ATTEMPTS_WITHOUT_PROGRESS
+
+
+def test_aufraeumen_entfernt_reste_behaelt_teil_downloads() -> None:
+    root = os.path.join(models.MODELS_DIR, "org--llm")
+    os.makedirs(os.path.join(root, ".löschen-alt"))
+    with open(os.path.join(root, ".löschen-alt", models._MARKER), "w") as f:
+        f.write("{}")
+    os.makedirs(os.path.join(root, "rev1"))
+    for n in ("a.klon", "b.part", "b.part.sicher", ".vollständig.tmp"):
+        with open(os.path.join(root, "rev1", n), "w") as f:
+            f.write("x")
+    with pytest.raises(FileNotFoundError):  # halb gelöschte Fassung zählt nie
+        models.local_path("org/llm")
+    models.cleanup_leftovers()
+    assert sorted(os.listdir(root)) == ["rev1"]
+    assert sorted(os.listdir(os.path.join(root, "rev1"))) == ["b.part", "b.part.sicher"]
+
+
+def test_markierung_enthaelt_pruefsummen(monkeypatch) -> None:
+    import json
+    _hub(monkeypatch, MODELL)
+    models.download_model("LLM", "org/llm@rev1", lambda *a: None)
+    m = json.load(open(os.path.join(models.local_path("org/llm@rev1"), models._MARKER)))
+    assert {e["path"]: e["digest"] for e in m["entries"]} == {
+        "config.json": _git_sha1(CONFIG), "model.safetensors": _sha256(GEWICHTE)}

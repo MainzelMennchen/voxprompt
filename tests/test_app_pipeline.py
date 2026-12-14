@@ -309,3 +309,31 @@ def test_fehlendes_whisper_startet_nachladen(vox, monkeypatch, tmp_path) -> None
     _warte(lambda: started)
     assert notes[0] == "Modell unvollständig – nichts transkribiert"
     assert started == [[("Spracherkennung", app_mod.models.DEFAULT_WHISPER)]]
+
+
+def test_ladefehler_bei_installiertem_modell_prueft_und_repariert(vox, monkeypatch, tmp_path) -> None:
+    """Gilt alles als installiert, lädt aber nicht: einmal nachprüfen, Kaputtes neu holen."""
+    clipboard, notes = _llm_scheitert(vox, monkeypatch, tmp_path)
+    state = {"kaputt": False}
+    checked: list[str] = []
+
+    def verify(spec):
+        checked.append(spec)
+        state["kaputt"] = True
+        return ["model.safetensors"]
+
+    monkeypatch.setattr(app_mod.models, "verify_installed", verify)
+    monkeypatch.setattr(app_mod.models, "missing_models",
+                        lambda _c: [("Sprachmodell", "org/llm@rev1")] if state["kaputt"] else [])
+    started: list = []
+    monkeypatch.setattr(app_mod.models, "download_models", lambda m, _cb: started.append(m))
+    vox._process(_wav(tmp_path), Mode.CLEANUP, "de")
+    _warte(lambda: started)
+    assert checked and started == [[("Sprachmodell", "org/llm@rev1")]]
+    assert notes[0] == "Modell unvollständig – Rohtext kopiert"
+    # Zweiter Fehler in derselben Sitzung: nicht erneut alles durchrechnen.
+    state["kaputt"] = False
+    vox._downloading = False
+    n = len(checked)
+    vox._process(_wav(tmp_path), Mode.CLEANUP, "de")
+    assert len(checked) == n

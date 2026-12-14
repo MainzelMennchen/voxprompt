@@ -102,6 +102,10 @@ beim nächsten Start lädt sie die Modelle neu.
   (`↓ % ⏸` in der Menüleiste).
 - **Vollständigkeit:** Jede Datei wird gegen ihre Prüfsumme geprüft; ein Modell gilt erst
   als installiert, wenn alle Dateien stimmen.
+- **Ausschalten, Absturz, Stromausfall:** Eine Datei bekommt ihren endgültigen Namen erst,
+  wenn sie geprüft und sicher auf der Platte ist; die Markierung „installiert“ kommt
+  zuletzt. Nach einem Neustart macht voxprompt einfach weiter; lädt ein installiertes
+  Modell nicht, prüft es die Prüfsummen erneut und repariert nur die kaputten Dateien.
 - **Feste Modellstände:** Die Verteil-Config bindet jedes Modell an einen Commit
   (`org/name@commit`); eine App-Version nutzt immer das Modell, mit dem sie getestet wurde.
 

@@ -101,6 +101,10 @@ the app; it reloads them on the next launch.
   if the connection hangs, voxprompt retries automatically (`↓ % ⏸` in the menu bar).
 - **Integrity:** every file is checked against its checksum; a model only counts as
   installed when all files are verified.
+- **Shutdown, crash, power loss:** files only get their final name once verified and
+  written to disk, the "installed" marker comes last. After a restart voxprompt simply
+  continues; if an installed model fails to load, it re-checks the checksums and repairs
+  only the damaged files.
 - **Fixed model versions:** the bundled config pins each model to a commit
   (`org/name@commit`), so an app version always uses the model it was tested with.
 

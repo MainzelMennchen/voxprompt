@@ -26,6 +26,7 @@ nur im "inprocess"-Backend (im "endpoint"-Betrieb lädt es der Server selbst).
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import functools
 import hashlib
 import importlib
@@ -34,7 +35,7 @@ import os
 import shutil
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Callable
 
 import httpx
@@ -47,6 +48,10 @@ DEFAULT_WHISPER = "mlx-community/whisper-large-v3-mlx"
 # Eigener Modellordner der App (in Tests ersetzbar).
 MODELS_DIR = os.path.expanduser("~/Library/Application Support/voxprompt/Modelle")
 _MARKER = ".vollständig"
+# Präfix für Fassungen, die gerade gelöscht werden (erst umbenennen, dann löschen).
+_TRASH = ".löschen-"
+# So oft wird beim Download erzwungen, dass das Geladene wirklich auf der Platte steht.
+_SYNC_EVERY = 64 << 20
 # Puffer über dem reinen Download-Bedarf, damit die Platte nicht randvoll wird.
 _SPACE_RESERVE = 1 << 30
 
@@ -130,7 +135,7 @@ def local_path(spec: str) -> str:
     found = []
     if os.path.isdir(root):
         for name in os.listdir(root):
-            if revision and not name.startswith(revision):
+            if name.startswith(".") or (revision and not name.startswith(revision)):
                 continue
             m = os.path.join(root, name, marker)
             if os.path.isfile(m):
@@ -249,6 +254,44 @@ def _hf_blob(repo: str, entry: "FileEntry") -> str | None:
     return blob if os.path.isfile(blob) and os.path.getsize(blob) == entry.size else None
 
 
+# --- Haltbar schreiben (Stromausfall) ---
+#
+# macOS hält Geschriebenes zunächst im Speicher; erst F_FULLFSYNC garantiert, dass es
+# auf der Platte steht. Ohne das könnte nach einem Stromausfall eine Datei schon unter
+# ihrem endgültigen Namen liegen (oder die Markierung schon da sein), ihr Inhalt aber nicht.
+
+
+def _fullsync_fd(fd: int) -> None:
+    try:
+        fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+    except (AttributeError, OSError):
+        os.fsync(fd)
+
+
+def _fsync(path: str) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        _fullsync_fd(fd)
+    finally:
+        os.close(fd)
+
+
+def _durable_replace(src: str, dst: str) -> None:
+    """src haltbar machen, atomar nach dst umbenennen, die Umbenennung haltbar machen."""
+    _fsync(src)
+    os.replace(src, dst)
+    _fsync(os.path.dirname(dst))
+
+
+def _write_durable(path: str, text: str) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        _fullsync_fd(f.fileno())
+    _durable_replace(tmp, path)
+
+
 # --- Dateien, Prüfsummen, Klonen ---
 
 
@@ -338,9 +381,27 @@ def _is_permanent_status(code: int) -> bool:
     return 400 <= code < 500 and code not in (408, 429)
 
 
+def _safe_size(part: str) -> int:
+    """Wie viel von `part` nachweislich auf der Platte steht (Begleitdatei .sicher)."""
+    try:
+        with open(part + ".sicher", encoding="utf-8") as f:
+            return int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
+
+
 def _resumable_get(url: str, part: str, size: int) -> None:
-    """Lädt `url` nach `part`, bis die Datei `size` Bytes hat; setzt vorhandene Bytes fort."""
+    """Lädt `url` nach `part`, bis die Datei `size` Bytes hat; setzt vorhandene Bytes fort.
+
+    Alle _SYNC_EVERY Bytes wird erzwungen, dass das Geladene auf der Platte steht, und
+    der Stand in `part`.sicher vermerkt. Beim Fortsetzen wird `part` auf diesen Stand
+    gekürzt: was nach einem Stromausfall dahinter liegt, kann fehlen oder Nullen sein.
+    """
     fails = 0
+    if os.path.exists(part):
+        safe = min(_safe_size(part), os.path.getsize(part))
+        with open(part, "r+b") as f:
+            f.truncate(safe)
     while True:
         have = os.path.getsize(part) if os.path.exists(part) else 0
         if have == size:
@@ -361,10 +422,24 @@ def _resumable_get(url: str, part: str, size: int) -> None:
                 r.raise_for_status()
                 # Ignoriert der Server den Range-Header (200 statt 206), kommt die ganze Datei.
                 mode = "ab" if have and r.status_code == 206 else "wb"
+                written = have if mode == "ab" else 0
+                unsynced = 0
                 with open(part, mode) as f:
-                    for chunk in r.iter_bytes():  # so wie es ankommt: bei Abbruch geht nichts verloren
-                        f.write(chunk)
-                        got += len(chunk)
+                    try:
+                        for chunk in r.iter_bytes():  # so wie es ankommt: bei Abbruch geht nichts verloren
+                            f.write(chunk)
+                            got += len(chunk)
+                            written += len(chunk)
+                            unsynced += len(chunk)
+                            if unsynced >= _SYNC_EVERY:
+                                f.flush()
+                                _fullsync_fd(f.fileno())
+                                _write_durable(part + ".sicher", str(written))
+                                unsynced = 0
+                    finally:
+                        f.flush()
+                        _fullsync_fd(f.fileno())
+                        _write_durable(part + ".sicher", str(written))
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
             if _is_permanent_status(code):
@@ -386,7 +461,7 @@ def _resumable_get(url: str, part: str, size: int) -> None:
         _sleep(_BACKOFF_S[min(fails, len(_BACKOFF_S)) - 1])
 
 
-def _retry(fn, what: str):
+def _retry(fn, what: str, attempts: int = MAX_ATTEMPTS_WITHOUT_PROGRESS):
     """Führt fn mit Wiederholungen bei Netzfehlern aus (für Metadaten und kleine Dateien)."""
     from huggingface_hub.errors import (
         GatedRepoError,
@@ -394,13 +469,13 @@ def _retry(fn, what: str):
         RevisionNotFoundError,
     )
 
-    for attempt in range(1, MAX_ATTEMPTS_WITHOUT_PROGRESS + 1):
+    for attempt in range(1, attempts + 1):
         try:
             return fn()
         except (RepositoryNotFoundError, RevisionNotFoundError, GatedRepoError) as exc:
             raise PermanentDownloadError(f"{what}: {exc}") from exc
         except Exception as exc:
-            if attempt == MAX_ATTEMPTS_WITHOUT_PROGRESS:
+            if attempt == attempts:
                 raise
             print(f"[voxprompt] {what} fehlgeschlagen ({exc}), neuer Versuch", flush=True)
             _sleep(_BACKOFF_S[min(attempt, len(_BACKOFF_S)) - 1])
@@ -409,11 +484,12 @@ def _retry(fn, what: str):
 # --- Installation ---
 
 
-def _remote_files(repo: str, subdir: str, revision: str | None, name: str) -> tuple[str, list[FileEntry]]:
+def _remote_files(repo: str, subdir: str, revision: str | None, name: str,
+                  attempts: int = MAX_ATTEMPTS_WITHOUT_PROGRESS) -> tuple[str, list[FileEntry]]:
     """Dateiliste des Commits vom Hub (Größe + Prüfsumme je Datei)."""
     info = _retry(
         lambda: HfApi().model_info(repo, revision=revision, files_metadata=True),
-        f"{name}: Dateiliste",
+        f"{name}: Dateiliste", attempts=attempts,
     )
     files = [_entry_from_sibling(s) for s in (info.siblings or [])
              if not subdir or s.rfilename.startswith(subdir + "/")]
@@ -464,7 +540,8 @@ def _local_sources(repo: str, rev_dir: str, entry: FileEntry) -> list[str]:
     if os.path.isdir(root):
         for other in os.listdir(root):
             cand = os.path.join(root, other, entry.path)
-            if (os.path.join(root, other) != rev_dir and os.path.isfile(cand)
+            if (not other.startswith(".") and os.path.join(root, other) != rev_dir
+                    and os.path.isfile(cand)
                     and os.path.getsize(cand) == entry.size):
                 found.append(cand)
     return found
@@ -505,7 +582,7 @@ def _install_file(repo: str, revision: str, rev_dir: str, entry: FileEntry,
             print(f"[voxprompt] Übernahme von {src} fehlgeschlagen: {exc}", flush=True)
             continue
         if _verify(tmp, entry):
-            os.replace(tmp, target)
+            _durable_replace(tmp, target)
             return "klon"
         print(f"[voxprompt] {src}: Prüfsumme passt nicht, nicht übernommen", flush=True)
     with contextlib.suppress(FileNotFoundError):
@@ -517,20 +594,100 @@ def _install_file(repo: str, revision: str, rev_dir: str, entry: FileEntry,
     for _attempt in (1, 2):
         _resumable_get(url, part, entry.size)
         if _verify(part, entry):
-            os.replace(part, target)
+            _durable_replace(part, target)
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(part + ".sicher")
             return "download"
         os.remove(part)  # beschädigt -> einmal komplett neu
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(part + ".sicher")
         print(f"[voxprompt] Prüfsumme falsch: {entry.path}, lade neu", flush=True)
     raise PermanentDownloadError(f"{entry.path}: Prüfsumme stimmt nach zwei Downloads nicht")
 
 
 def _remove_other_revisions(root: str, keep: str) -> None:
-    """Ältere Fassungen im EIGENEN Ordner löschen, sobald die neue vollständig ist."""
+    """Ältere Fassungen im EIGENEN Ordner löschen, sobald die neue vollständig ist.
+
+    Erst umbenennen (ein Schritt), dann löschen: bricht das Löschen ab, bleibt kein
+    halb gelöschter Ordner liegen, der wie eine Fassung aussieht. Reste räumt
+    cleanup_leftovers() beim nächsten Start weg.
+    """
     for name in os.listdir(root):
         path = os.path.join(root, name)
-        if path != keep and os.path.isdir(path):
-            shutil.rmtree(path, ignore_errors=True)
-            print(f"[voxprompt] alte Modellfassung entfernt: {path}", flush=True)
+        if path == keep or not os.path.isdir(path) or name.startswith("."):
+            continue
+        trash = os.path.join(root, f"{_TRASH}{name}")
+        os.replace(path, trash)
+        shutil.rmtree(trash, ignore_errors=True)
+        print(f"[voxprompt] alte Modellfassung entfernt: {path}", flush=True)
+
+
+def cleanup_leftovers() -> list[str]:
+    """Reste abgebrochener Vorgänge entfernen (beim App-Start): halb gelöschte alte
+    Fassungen und halbe Klone. Angefangene Downloads (*.part) bleiben zum Fortsetzen."""
+    removed = []
+    if not os.path.isdir(MODELS_DIR):
+        return removed
+    for repo_dir in os.listdir(MODELS_DIR):
+        root = os.path.join(MODELS_DIR, repo_dir)
+        if not os.path.isdir(root):
+            continue
+        for name in os.listdir(root):
+            if name.startswith(_TRASH):
+                shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+                removed.append(os.path.join(root, name))
+        for dirpath, _dirs, files in os.walk(root):
+            for n in files:
+                if n.endswith((".klon", ".tmp")):
+                    with contextlib.suppress(OSError):
+                        os.remove(os.path.join(dirpath, n))
+                        removed.append(os.path.join(dirpath, n))
+    return removed
+
+
+# --- Selbstreparatur ---
+
+
+def _read_marker(rev_dir: str, subdir: str) -> dict | None:
+    try:
+        with open(os.path.join(rev_dir, _marker_name(subdir)), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def verify_installed(spec: str) -> list[str]:
+    """Prüft ein installiertes Modell erneut gegen die Prüfsummen aus seiner Markierung.
+
+    Rückgabe: die fehlerhaften Dateien (leer = alles in Ordnung oder nicht prüfbar).
+    Findet sich ein Fehler, werden die kaputten Dateien und die Markierung entfernt:
+    das Modell fehlt dann, und der nächste Installationslauf repariert genau diese
+    Dateien (der Rest bleibt). Dauert einige Sekunden pro GB, nur bei Ladefehlern nötig.
+    """
+    if is_local_path(spec):
+        return []
+    try:
+        path = local_path(spec)
+    except FileNotFoundError:
+        return []
+    _repo, subdir, _rev = parse_spec(spec)
+    rev_dir = path[: -len(subdir) - 1] if subdir else path
+    marker = _read_marker(rev_dir, subdir)
+    if not marker or "entries" not in marker:
+        return []
+    bad = []
+    for e in marker["entries"]:
+        entry = FileEntry(e["path"], e["size"], e["kind"], e["digest"])
+        target = os.path.join(rev_dir, entry.path)
+        if not (os.path.isfile(target) and _verify(target, entry)):
+            bad.append(entry.path)
+    if bad:
+        os.remove(os.path.join(rev_dir, _marker_name(subdir)))
+        for rel in bad:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(os.path.join(rev_dir, rel))
+        print(f"[voxprompt] {spec}: beschädigt ({', '.join(bad)}), wird repariert", flush=True)
+    return bad
 
 
 def download_model(name: str, spec: str, on_progress: ProgressCb) -> dict[str, int]:
@@ -546,12 +703,15 @@ def download_model(name: str, spec: str, on_progress: ProgressCb) -> dict[str, i
         return {}
     repo, subdir, revision = parse_spec(spec)
     online = True
+    cached = _cached_files(repo, subdir, revision)
     try:
-        revision, files = _remote_files(repo, subdir, revision, name)
+        # Liegt das Modell vollständig im HF-Cache, nur EIN Versuch beim Hub: ohne Netz
+        # sofort übernehmen statt erst eine Minute lang Wiederholungen abzuwarten.
+        revision, files = _remote_files(repo, subdir, revision, name,
+                                        attempts=1 if cached else MAX_ATTEMPTS_WITHOUT_PROGRESS)
     except PermanentDownloadError:
         raise
     except Exception as exc:
-        cached = _cached_files(repo, subdir, revision)
         if cached is None:
             raise
         print(f"[voxprompt] {name}: Hub nicht erreichbar ({exc}), übernehme aus dem HF-Cache",
@@ -578,9 +738,12 @@ def download_model(name: str, spec: str, on_progress: ProgressCb) -> dict[str, i
     finally:
         stop.set()
         poller.join(timeout=1)
-    with open(os.path.join(rev_dir, _marker_name(subdir)), "w", encoding="utf-8") as f:
-        json.dump({"repo": repo, "subdir": subdir, "revision": revision,
-                   "files": len(files), "bytes": total}, f)
+    # Markierung zuletzt und haltbar: erst jetzt gilt das Modell als installiert. Sie
+    # enthält die Prüfsummen, damit verify_installed() es später erneut prüfen kann.
+    _write_durable(os.path.join(rev_dir, _marker_name(subdir)), json.dumps({
+        "repo": repo, "subdir": subdir, "revision": revision, "bytes": total,
+        "entries": [asdict(e) for e in files],
+    }, ensure_ascii=False, indent=1))
     _remove_other_revisions(_model_root(repo), rev_dir)
     on_progress(name, total, total)  # sicher 100 %
     print(f"[voxprompt] {name} installiert: {stats['klon'] / 1e9:.2f} GB übernommen, "

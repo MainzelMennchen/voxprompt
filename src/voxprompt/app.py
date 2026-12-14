@@ -267,12 +267,18 @@ class VoxPromptApp(rumps.App):
 
         # Whisper-Loader cachen, damit das Modell über Aufrufe im Speicher bleibt.
         models.install_session_caches()
+        # Reste abgebrochener Vorgänge (Stromausfall, Absturz) wegräumen, bevor irgendein
+        # Download startet; angefangene Downloads bleiben zum Fortsetzen liegen.
+        with contextlib.suppress(Exception):
+            for path in models.cleanup_leftovers():
+                print(f"[voxprompt] Rest entfernt: {path}", flush=True)
         self._missing_models = models.missing_models(config)
         self._models_ready = not self._missing_models
         self._downloading = False
         self._dl_progress = 0.0  # 0..1
         self._download_lock = threading.Lock()
         self._dl_waiting = False  # Download pausiert bis zum nächsten Anlauf
+        self._verified_models: set[str] = set()  # nach Ladefehler schon nachgeprüft
         self._dl_retry_wait = time.sleep  # in Tests ersetzbar
 
         # LLM-Server-Lifecycle nur für das endpoint-Backend (inprocess braucht keinen
@@ -433,6 +439,15 @@ class VoxPromptApp(rumps.App):
             return True
         try:
             missing = models.missing_models(self._config)
+            if not missing:
+                # Alles gilt als installiert, lädt aber nicht: einmal pro Sitzung gegen die
+                # Prüfsummen nachprüfen (z. B. nach einem Stromausfall beschädigte Datei).
+                # Kaputte Dateien verlieren dabei ihre Markierung und gelten als fehlend.
+                for _name, spec in models.required_models(self._config).items():
+                    if spec not in self._verified_models:
+                        self._verified_models.add(spec)
+                        models.verify_installed(spec)
+                missing = models.missing_models(self._config)
         except Exception as exc:
             print(f"[voxprompt] Modellprüfung fehlgeschlagen: {exc}", flush=True)
             return False
