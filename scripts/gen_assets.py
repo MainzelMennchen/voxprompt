@@ -3,7 +3,7 @@
 - `placeholder`: ein 1024x1024 App-Icon (weißes Mikrofon auf farbigem Rounded-Square),
   nur als Platzhalter, falls noch kein eigenes assets/icon.png existiert.
 - `template`: das monochrome Menüleisten-Template-Icon (schwarzes Mikrofon + Alpha,
-  transparenter Hintergrund) als assets/menubar_template.png (+ @2x).
+  transparenter Hintergrund) als assets/menubar_*_template.tiff (1x + 2x in einer Datei).
 
 Nutzt Pillow (Dev-Abhängigkeit). Aufruf: `python scripts/gen_assets.py <placeholder|template>`.
 """
@@ -130,21 +130,31 @@ def make_placeholder() -> None:
     print(f"Platzhalter-App-Icon: {out}")
 
 
+MENUBAR_PT = 20   # rumps zeigt Menüleisten-Icons mit 20 x 20 Punkt an
+
+
 def make_template() -> None:
-    # Schwarzes Glyph + Alpha; macOS färbt Template-Bilder selbst um.
-    for name, size in (("menubar_template.png", 22), ("menubar_template@2x.png", 44)):
-        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        _draw_microphone(img, (0, 0, 0, 255))
-        out = ASSETS / name
-        img.save(out)
-        print(f"Menüleisten-Template ({size}px): {out}")
-    # Zustände: Aufnahme (Pegelbalken) und Verarbeitung (Denkwolke).
-    for stem, draw in (("menubar_recording_template", _draw_waveform),
+    """Menüleisten-Templates: je ein TIFF mit 1x- (20 px) und 2x-Fassung (40 px, Retina).
+
+    rumps lädt genau eine Datei und skaliert sie auf 20 x 20 Punkt. Ein PNG mit 22 px wurde auf Retina-Displays
+    deshalb hochskaliert und wirkte pixelig; die @2x-PNGs nutzte rumps nie. Ein TIFF mit beiden Auflösungen
+    (tiffutil -cathidpicheck) lässt macOS die passende wählen. Schwarzes Glyph + Alpha; macOS färbt
+    Template-Bilder selbst um. Gezeichnet wird 8-fach überabgetastet, damit die Kanten glatt sind.
+    """
+    import subprocess
+    import tempfile
+
+    for stem, draw in (("menubar_template", _draw_microphone),
+                       ("menubar_recording_template", _draw_waveform),
                        ("menubar_thinking_template", _draw_thought_cloud)):
-        for suffix, size in (("", 22), ("@2x", 44)):
-            out = ASSETS / f"{stem}{suffix}.png"
-            _render(draw, size).save(out)
-            print(f"Menüleisten-Template ({size}px): {out}")
+        with tempfile.TemporaryDirectory() as tmp:
+            one, two = Path(tmp) / f"{stem}.png", Path(tmp) / f"{stem}@2x.png"
+            _render(draw, MENUBAR_PT).save(one, dpi=(72, 72))
+            _render(draw, MENUBAR_PT * 2).save(two, dpi=(144, 144))
+            out = ASSETS / f"{stem}.tiff"
+            subprocess.run(["tiffutil", "-cathidpicheck", str(one), str(two), "-out", str(out)],
+                           check=True, capture_output=True)
+        print(f"Menüleisten-Template ({MENUBAR_PT} + {MENUBAR_PT * 2} px): {out}")
 
 
 def main() -> None:

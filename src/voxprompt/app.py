@@ -38,9 +38,9 @@ from voxprompt.server import LLMServerManager, build_command
 # Drei Zustände: bereit (Mikrofon), Aufnahme (Pegelbalken), Verarbeitung (Denkwolke).
 # Erzeugt von scripts/gen_assets.py template.
 ICON_FILES: dict[str, str] = {
-    "idle": "menubar_template.png",
-    "recording": "menubar_recording_template.png",
-    "thinking": "menubar_thinking_template.png",
+    "idle": "menubar_template.tiff",
+    "recording": "menubar_recording_template.tiff",
+    "thinking": "menubar_thinking_template.tiff",
 }
 # Text-Fallback, falls die Bilddateien fehlen.
 FALLBACK_TITLES: dict[str, str] = {"idle": "🎙", "recording": "●", "thinking": "…"}

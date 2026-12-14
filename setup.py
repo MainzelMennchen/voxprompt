@@ -57,10 +57,9 @@ if os.path.basename(BUNDLE_CONFIG) != "config.toml" or not os.path.isfile(BUNDLE
     raise SystemExit(f"VOXPROMPT_BUNDLE_CONFIG ungültig: {BUNDLE_CONFIG}")
 DATA_FILES = [
     ("", [BUNDLE_CONFIG]),
-    ("assets", [f"assets/{stem}{suffix}.png"
+    ("assets", [f"assets/{stem}.tiff"
                 for stem in ("menubar_template", "menubar_recording_template",
-                             "menubar_thinking_template")
-                for suffix in ("", "@2x")]),
+                             "menubar_thinking_template")]),
 ]
 
 # Komplett kopieren: native Extensions, Pakete mit Datendateien und solche mit

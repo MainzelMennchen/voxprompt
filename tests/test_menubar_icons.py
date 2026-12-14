@@ -13,12 +13,19 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
 
 @pytest.mark.parametrize("name", app_mod.ICON_FILES.values())
-def test_icons_vorhanden_und_monochrom(name) -> None:
-    for file in (name, name.replace(".png", "@2x.png")):
-        img = Image.open(ASSETS / file).convert("RGBA")
-        assert img.size in ((22, 22), (44, 44))
+def test_icons_vorhanden_monochrom_und_retina(name) -> None:
+    img = Image.open(ASSETS / name)
+    sizes = []
+    for i in range(img.n_frames):
+        img.seek(i)
+        frame = img.convert("RGBA")
+        sizes.append(frame.size)
         # Template-Bild: nur Schwarz + Alpha (macOS färbt selbst um)
-        assert {px[:3] for px in img.getdata() if px[3]} <= {(0, 0, 0)}
+        assert {px[:3] for px in frame.getdata() if px[3]} <= {(0, 0, 0)}
+        # geglättete Kanten: es gibt halbtransparente Pixel
+        assert any(0 < px[3] < 255 for px in frame.getdata())
+    # 1x und 2x (Retina) in einer Datei, passend zu rumps' 20 x 20 Punkt
+    assert sorted(sizes) == [(20, 20), (40, 40)]
 
 
 @pytest.fixture
@@ -34,9 +41,9 @@ def vox(monkeypatch):
 
 
 @pytest.mark.parametrize("recording, processing, expected", [
-    (False, False, "menubar_template.png"),
-    (True, False, "menubar_recording_template.png"),
-    (False, True, "menubar_thinking_template.png"),
+    (False, False, "menubar_template.tiff"),
+    (True, False, "menubar_recording_template.tiff"),
+    (False, True, "menubar_thinking_template.tiff"),
 ])
 def test_zustand_zeigt_passendes_symbol(vox, monkeypatch, recording, processing, expected) -> None:
     monkeypatch.setattr(type(vox._recorder), "is_recording", property(lambda _s: recording))

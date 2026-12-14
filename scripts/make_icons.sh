@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Baut die Icon-Assets für voxprompt (Phase 2, Schritt 3):
 #   - assets/voxprompt.icns aus assets/icon.png (über ein .iconset + iconutil)
-#   - assets/menubar_template.png (+@2x) als monochromes Menüleisten-Template
+#   - assets/menubar_*_template.tiff (20 + 40 px) als monochrome Menüleisten-Templates
 #
 # Bei fehlendem assets/icon.png wird ein Platzhalter erzeugt. Eigenes Icon
 # einfach als assets/icon.png (1024x1024) ablegen und dieses Skript neu laufen lassen.
