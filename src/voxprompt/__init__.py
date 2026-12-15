@@ -14,4 +14,4 @@ import os
 # Fortschritt. Muss VOR dem ersten huggingface_hub-Import gesetzt werden.
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
