@@ -273,10 +273,13 @@ class VoxPromptApp(rumps.App):
         self._last: dict | None = None
 
         # Update-Hinweis (Option 1): GitHub-Release gegen __version__ prüfen und im
-        # Menü melden — kein Self-Update, der Nutzer lädt das DMG selbst. Leeres
-        # repo = Feature aus (kein Menüpunkt). check_interval_hours=0 = nur beim
-        # Start und manuell.
+        # Menü melden — kein Self-Update. Quelle: feed_url (gekaufte App, eigene
+        # Website) oder sonst die Versions-Tags von repo (selbst gebaute App).
+        # Beides leer = Feature aus (kein Menüpunkt). check_interval_hours=0 = nur
+        # beim Start und manuell.
         self._update_repo = updates_cfg.get("repo", "")
+        self._update_feed = updates_cfg.get("feed_url", "")
+        self._update_enabled = bool(self._update_repo or self._update_feed)
         self._check_updates_on_start = bool(updates_cfg.get("check_on_start", True))
         self._update_interval = float(updates_cfg.get("check_interval_hours", 24)) * 3600.0
         self._pending_update: updates.UpdateInfo | None = None
@@ -348,11 +351,11 @@ class VoxPromptApp(rumps.App):
         self._login_item = rumps.MenuItem(
             self._t("menu.login"), callback=self._toggle_login_item
         )
-        # Update-Menüpunkt nur, wenn ein Repo konfiguriert ist. Titel/Callback
+        # Update-Menüpunkt nur, wenn eine Update-Quelle konfiguriert ist. Titel/Callback
         # wechseln je nach Zustand (siehe _sync_update_item / _on_update_menu).
         self._update_item = (
             rumps.MenuItem(self._t("menu.updates"), callback=self._on_update_menu)
-            if self._update_repo
+            if self._update_enabled
             else None
         )
         menu = [self._language_items[l] for l in LANGUAGE_LABELS] + [None]
@@ -419,7 +422,7 @@ class VoxPromptApp(rumps.App):
             self._firstrun_timer = rumps.Timer(self._first_run_check, 0.5)
             self._firstrun_timer.start()
         # Update-Check im Hintergrund (blockiert den Start nicht).
-        if self._update_repo and self._check_updates_on_start:
+        if self._update_enabled and self._check_updates_on_start:
             self._start_update_check(notify_if_current=False)
         # Laya vorladen, damit das erste Diktat nicht auf das Laden wartet.
         threading.Thread(target=self._get_laya, daemon=True).start()
@@ -1153,7 +1156,7 @@ class VoxPromptApp(rumps.App):
 
     def _start_update_check(self, notify_if_current: bool) -> None:
         """Startet einen Update-Check im Hintergrund (mehrfach-aufruf-sicher)."""
-        if self._update_checking or not self._update_repo:
+        if self._update_checking or not self._update_enabled:
             return
         self._update_checking = True
         threading.Thread(
@@ -1161,16 +1164,21 @@ class VoxPromptApp(rumps.App):
         ).start()
 
     def _check_updates(self, notify_if_current: bool) -> None:
-        """Fragt GitHub ab; bei neuerer Version -> Notification + Menü-Hinweis."""
+        """Fragt die Update-Quelle ab; bei neuerer Version -> Notification + Menü-Hinweis."""
         try:
-            result = updates.check(self._update_repo)
+            result = updates.check(self._update_repo, feed_url=self._update_feed)
             info = result.info
             print(f"[voxprompt] Update-Prüfung: {result.status} {result.detail}".rstrip(), flush=True)
             if info is not None:
                 self._pending_update = info
                 print(f"[voxprompt] Update verfügbar: {info.version} ({info.url})", flush=True)
-                self._notify(self._t("update.available.title"),
-                             self._t("update.available.msg", version=info.version))
+                # Gekaufte App: herunterladen. Selbst gebaut: neu bauen.
+                if info.kind == "source":
+                    self._notify(self._t("update.source.title"),
+                                 self._t("update.source.msg", version=info.version))
+                else:
+                    self._notify(self._t("update.available.title"),
+                                 self._t("update.available.msg", version=info.version))
             elif notify_if_current:
                 # Ehrlich melden, statt bei jedem Problem "ist aktuell" zu sagen.
                 if result.status == "current":
@@ -1189,7 +1197,7 @@ class VoxPromptApp(rumps.App):
             self._update_checking = False
 
     def _on_update_menu(self, _sender) -> None:  # noqa: ANN001
-        """Menü-Klick: bei bekanntem Update die Release-Seite öffnen, sonst prüfen."""
+        """Menü-Klick: bei bekanntem Update Download bzw. Code-Stand öffnen, sonst prüfen."""
         if self._pending_update is not None:
             webbrowser.open(self._pending_update.url)
             return
@@ -1201,7 +1209,9 @@ class VoxPromptApp(rumps.App):
         if self._update_item is None:
             return
         if self._pending_update is not None:
-            want = self._t("menu.update_available", version=self._pending_update.version)
+            key = ("menu.update_source" if self._pending_update.kind == "source"
+                   else "menu.update_available")
+            want = self._t(key, version=self._pending_update.version)
         else:
             want = self._t("menu.updates")
         if self._update_item.title != want:

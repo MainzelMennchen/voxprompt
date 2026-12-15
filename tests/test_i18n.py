@@ -113,7 +113,7 @@ def test_notch_aufnahme_titel_auf_englisch(vox, monkeypatch, _keine_notch_fenste
     ("error", "HTTP 403", "Update-Prüfung nicht möglich", "Couldn't Check for Updates"),
 ])
 def test_update_knopf_meldet_ehrlich(vox, monkeypatch, status, detail, title_de, title_en) -> None:
-    monkeypatch.setattr(updates, "check", lambda repo: updates.CheckResult(status, detail=detail))
+    monkeypatch.setattr(updates, "check", lambda repo, **kw: updates.CheckResult(status, detail=detail))
     for lang, title in (("de", title_de), ("en", title_en)):
         v = vox(lang)
         _notes(v)
@@ -126,19 +126,56 @@ def test_update_knopf_meldet_ehrlich(vox, monkeypatch, status, detail, title_de,
             assert "HTTP 403" in notes[-1][1]
 
 
-def test_update_gefunden_aendert_menue(vox, monkeypatch) -> None:
-    info = updates.UpdateInfo(version="0.2.0", tag="v0.2.0", url="https://x")
-    monkeypatch.setattr(updates, "check", lambda repo: updates.CheckResult("update", info))
+@pytest.mark.parametrize("kind, note, menu", [
+    ("download", ("Update Available", "voxprompt 0.3.0 is available – download it from the menu."),
+     "⬆︎ Download Update 0.3.0"),
+    ("source", ("New Version in the Source Code",
+                "voxprompt 0.3.0 is available – rebuild with git pull and scripts/build_app.sh."),
+     "⬆︎ View Version 0.3.0"),
+])
+def test_update_gefunden_aendert_menue(vox, monkeypatch, kind, note, menu) -> None:
+    info = updates.UpdateInfo(version="0.3.0", tag="v0.3.0", url="https://x", kind=kind)
+    monkeypatch.setattr(updates, "check", lambda repo, **kw: updates.CheckResult("update", info))
     v = vox("en")
+    _notes(v)
     v._check_updates(notify_if_current=False)
-    assert _notes(v)[-1] == ("Update Available",
-                             "voxprompt 0.2.0 is available – download it from the menu.")
+    assert _notes(v)[-1] == note
     v._sync_update_item()
-    assert v._update_item.title == "⬆︎ Download Update 0.2.0"
+    assert v._update_item.title == menu
+
+
+def test_feed_aus_config_hat_vorrang(vox, monkeypatch) -> None:
+    seen = {}
+
+    def fake(repo, **kw):
+        seen.update(repo=repo, **kw)
+        return updates.CheckResult("current")
+
+    monkeypatch.setattr(updates, "check", fake)
+    monkeypatch.setattr(app_mod, "_load_config", lambda: {
+        "llm": {"llm_backend": "endpoint"},
+        "updates": {"repo": "", "feed_url": "https://voxprompt.example/latest.json",
+                    "check_on_start": False},
+    })
+    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
+    monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
+    v = app_mod.VoxPromptApp()
+    assert v._update_item is not None  # Menüpunkt auch ohne Repo
+    v._check_updates(notify_if_current=True)
+    assert seen == {"repo": "", "feed_url": "https://voxprompt.example/latest.json"}
+
+
+def test_ohne_update_quelle_kein_menuepunkt(monkeypatch) -> None:
+    monkeypatch.setattr(app_mod, "_load_config", lambda: {
+        "llm": {"llm_backend": "endpoint"}, "updates": {"repo": "", "feed_url": ""},
+    })
+    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
+    monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
+    assert app_mod.VoxPromptApp()._update_item is None
 
 
 def test_hintergrund_pruefung_bleibt_still(vox, monkeypatch) -> None:
-    monkeypatch.setattr(updates, "check", lambda repo: updates.CheckResult("offline"))
+    monkeypatch.setattr(updates, "check", lambda repo, **kw: updates.CheckResult("offline"))
     v = vox("de")
     _notes(v)
     v._check_updates(notify_if_current=False)

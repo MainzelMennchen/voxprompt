@@ -64,10 +64,16 @@ auto_paste = false
 notch = true
 
 [updates]
-# Update-Hinweis (Option 1): neuestes GitHub-Release gegen die laufende Version
-# prüfen und im Menü melden. Kein Self-Update — der Nutzer lädt das DMG selbst.
-# "owner/name" des echten GitHub-Repos; leer = Feature aus.
+# Update-Hinweis (kein Self-Update), Quelle je nach Art der App:
+# - selbst gebaut: neuester Versions-Tag (v0.3.0) im GitHub-Repo "owner/name";
+#   ein Update heißt dann "mit git pull neu bauen". Auf GitHub gibt es bewusst
+#   keine fertigen Downloads.
+# - gekaufte, signierte App: feed_url = JSON auf der eigenen Website,
+#   {"version": "0.3.0", "url": "https://…/voxprompt-0.3.0.dmg"}; ist sie gesetzt,
+#   gilt nur sie. Leer, solange es keine Kaufversion gibt.
+# Beides leer = Feature aus.
 repo = "MainzelMennchen/voxprompt"
+feed_url = ""
 check_on_start = true
 check_interval_hours = 24
 

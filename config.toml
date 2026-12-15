@@ -164,12 +164,12 @@ auto_paste = false
 notch = true
 
 [updates]
-# Update-Hinweis (Option 1): prüft das neueste GitHub-Release gegen die laufende
-# Version und meldet es im Menü ("⬆︎ Update auf vX laden" öffnet die Release-Seite).
-# Kein Self-Update — der Nutzer lädt das DMG selbst. Muss dem echten GitHub-Repo
-# entsprechen ("owner/name"); leer = Feature aus (kein Menüpunkt). Ein nicht
-# existierendes Repo liefert einfach kein Update (404 -> nichts passiert).
+# Update-Hinweis (kein Self-Update): neuester Versions-Tag (v0.3.0) im GitHub-Repo
+# "owner/name" gegen die laufende Version; ein Update heißt "mit git pull neu bauen".
+# feed_url (gekaufte App, JSON auf der eigenen Website) hat Vorrang, siehe
+# packaging/config.toml. Beides leer = Feature aus (kein Menüpunkt).
 repo = "MainzelMennchen/voxprompt"
+feed_url = ""
 # Beim Start einmal prüfen.
 check_on_start = true
 # Wiederholt alle N Stunden prüfen (die App läuft dauerhaft in der Menüleiste).

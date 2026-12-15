@@ -234,9 +234,12 @@ wird jedes Diktat bereinigt. Im Menü bleibt nur die Sprache (DE/EN, auch per
 für Diktat und Oberfläche: auf EN sind auch Menü, Mitteilungen, Dialoge und die
 Notch-Anzeige englisch.
 
-**Auf Updates prüfen …** fragt GitHub nach dem neuesten Release und meldet ehrlich,
-was los ist: Update verfügbar, aktuell, noch keine Version veröffentlicht oder keine
-Verbindung. Die App ersetzt sich nicht selbst; ein Update öffnet die Release-Seite.
+**Auf Updates prüfen …** meldet ehrlich, was los ist: neue Version, aktuell, noch keine
+Version veröffentlicht oder keine Verbindung. Die App ersetzt sich nie selbst.
+Selbst gebaute Apps prüfen den neuesten Versions-Tag (`v0.3.0`) in diesem Repo; eine neue
+Version heißt dann „mit `git pull` und `scripts/build_app.sh` neu bauen“. Fertige Downloads
+gibt es auf GitHub bewusst nicht. Für eine signierte Fassung zeigt `[updates] feed_url`
+auf eine kleine JSON-Datei (`{"version": "0.3.0", "url": "https://…"}`), die Vorrang hat.
 
 Zwei weitere Kürzel helfen, die Modelle mit echter Nutzung zu verbessern:
 

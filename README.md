@@ -231,9 +231,12 @@ every dictation is cleaned up. The menu only offers the language (DE/EN, also vi
 to dictation and interface: with EN, the menu, notifications, dialogs and the notch
 indicator are in English too.
 
-**Check for Updates …** asks GitHub for the latest release and says honestly what is
-going on: update available, up to date, no release published yet, or no connection.
-The app does not replace itself; an update opens the release page.
+**Check for Updates …** says honestly what is going on: new version, up to date, no
+version published yet, or no connection. The app never replaces itself. Self-built apps
+check the newest version tag (`v0.3.0`) in this repo; a new version then means "rebuild
+with `git pull` and `scripts/build_app.sh`". There are deliberately no prebuilt downloads on
+GitHub. For a signed build, `[updates] feed_url` points to a small JSON file
+(`{"version": "0.3.0", "url": "https://…"}`), which takes precedence.
 
 Two more shortcuts help improve the models with real use:
 
