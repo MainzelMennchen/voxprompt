@@ -38,6 +38,16 @@ echo "    mlx kopiert nach $LIBDIR/mlx (metallib vorhanden)."
 echo "==> Erzeuge THIRD_PARTY_NOTICES.txt ..."
 uv run python scripts/third_party_notices.py dist/voxprompt.app
 
+# py2app signiert das Bundle, BEVOR mlx und die Lizenztexte hineinkopiert werden ->
+# die Signatur passt danach nicht mehr ("a sealed resource is missing or invalid").
+# Aus dem Internet geladen meldet macOS so eine App als "beschädigt". Deshalb zum
+# Schluss neu versiegeln (ad hoc, ohne Apple-Zertifikat; mit Developer ID
+# signiert danach scripts/sign_app.sh) und das Ergebnis prüfen.
+echo "==> Versiegle das Bundle neu (Ad-hoc-Signatur) ..."
+codesign --force --deep --sign - dist/voxprompt.app
+codesign --verify --deep --strict dist/voxprompt.app
+echo "    Signatur gültig."
+
 echo
 echo "==> Fertig: $ROOT/dist/voxprompt.app"
 du -sh dist/voxprompt.app 2>/dev/null || true
