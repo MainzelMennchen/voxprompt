@@ -45,3 +45,14 @@ def _keine_notch_fenster(monkeypatch):
     FakeIsland.instances = []
     monkeypatch.setattr(notch, "NotchIsland", FakeIsland)
     return FakeIsland
+
+
+@pytest.fixture(autouse=True)
+def _keine_persoenliche_config(tmp_path_factory, monkeypatch):
+    """Tests lesen nie die echte persönliche Config unter ~/Library/Application Support."""
+    from voxprompt import app as app_mod
+
+    path = tmp_path_factory.mktemp("persoenlich") / "config.toml"
+    monkeypatch.setattr(app_mod, "USER_CONFIG", str(path))
+    monkeypatch.setattr(app_mod, "_user_config_error", None)
+    return path

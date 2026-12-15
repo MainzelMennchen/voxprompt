@@ -198,6 +198,22 @@ LLM modes the server must be running (`[llm] llm_endpoint` in [config.toml](conf
 copying via ⌘V into the focused field. Additionally needs the macOS permission
 **Accessibility** for the starting process.
 
+## Personal settings
+
+The built app reads its config from the bundle; changes there would be gone after the
+next build. Put your own settings in `~/Library/Application Support/voxprompt/config.toml`
+instead. It only needs what should differ and is laid over the app config at startup
+(also for `uv run`). It survives every build and update and never goes into the repo.
+If it is broken, the app says so and uses the app config.
+
+Example: turn on the dictation log (off in the distributed app) for yourself:
+
+```toml
+[logging]
+dictation_log = "~/voxprompt_data/dictations.jsonl"
+save_audio = true   # recordings as WAV in ~/voxprompt_data/audio/
+```
+
 ## Modes
 
 There is nothing to choose: for every dictation a small classifier (Laya) decides from

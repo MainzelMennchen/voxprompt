@@ -200,6 +200,23 @@ LLM-Modi muss der Server laufen (`[llm] llm_endpoint` in [config.toml](config.to
 Kopieren direkt per ⌘V ins fokussierte Feld ein. Braucht zusätzlich die macOS-Freigabe
 **Bedienungshilfen (Accessibility)** für den startenden Prozess.
 
+## Persönliche Einstellungen
+
+Die gebaute App liest ihre Config aus dem Bundle; Änderungen dort wären nach dem
+nächsten Build weg. Eigene Einstellungen gehören deshalb in
+`~/Library/Application Support/voxprompt/config.toml`. Die Datei enthält nur, was
+abweichen soll, und wird beim Start über die App-Config gelegt (gilt auch für
+`uv run`). Sie überlebt jeden Build und jedes Update und kommt nie ins Repo. Ist sie
+fehlerhaft, meldet die App das und nutzt die App-Config.
+
+Beispiel: das Diktat-Protokoll (in der verteilten App aus) für dich einschalten:
+
+```toml
+[logging]
+dictation_log = "~/voxprompt_data/dictations.jsonl"
+save_audio = true   # Aufnahmen als WAV in ~/voxprompt_data/audio/
+```
+
 ## Modi
 
 Es gibt nichts auszuwählen: Bei jedem Diktat entscheidet ein kleiner Klassifikator

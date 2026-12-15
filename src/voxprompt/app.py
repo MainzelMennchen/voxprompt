@@ -79,7 +79,46 @@ def _resource_dir() -> Path | None:
     return Path(res) if res else None
 
 
+# Persönliche Einstellungen: liegen außerhalb der App, überleben also jeden Build und
+# jedes Update, und gehören nie ins Repo. Enthält nur, was abweichen soll, z. B.
+#   [logging]
+#   dictation_log = "~/voxprompt_data/dictations.jsonl"
+USER_CONFIG = os.path.expanduser("~/Library/Application Support/voxprompt/config.toml")
+# Fehler beim Lesen der persönlichen Config (die App meldet ihn einmal beim Start).
+_user_config_error: str | None = None
+
+
+def _merge(base: dict, over: dict) -> dict:
+    """Legt `over` über `base`: Tabellen werden zusammengeführt, Werte ersetzt."""
+    out = dict(base)
+    for key, value in over.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
 def _load_config() -> dict:
+    """Lädt config.toml (Bundle: Resources, sonst CWD/Projektwurzel) und legt die
+    persönliche Config (USER_CONFIG) darüber, falls es sie gibt."""
+    global _user_config_error
+    config = _load_base_config()
+    _user_config_error = None
+    if os.path.isfile(USER_CONFIG):
+        try:
+            with open(USER_CONFIG, "rb") as f:
+                personal = tomllib.load(f)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            _user_config_error = str(exc)
+            print(f"[voxprompt] persönliche Config ignoriert ({USER_CONFIG}): {exc}", flush=True)
+        else:
+            config = _merge(config, personal)
+            print(f"[voxprompt] persönliche Config: {USER_CONFIG}", flush=True)
+    return config
+
+
+def _load_base_config() -> dict:
     """Lädt config.toml: im Bundle aus Resources, sonst CWD/Projektwurzel."""
     candidates = []
     if (res := _resource_dir()) is not None:
@@ -352,6 +391,8 @@ class VoxPromptApp(rumps.App):
         # Notifications sind Cocoa-Aufrufe: aus Worker-Threads einreihen und vom
         # Timer auf dem Main-Thread zustellen.
         self._notifications: queue.SimpleQueue = queue.SimpleQueue()
+        if _user_config_error:
+            self._notify("Persönliche Config fehlerhaft – wird ignoriert", _user_config_error)
         self._listener = HotkeyListener(
             push_to_talk=hotkeys.get("push_to_talk", "<alt_r>"),
             on_press=self._start_recording,
@@ -691,7 +732,8 @@ class VoxPromptApp(rumps.App):
             self._notify("Nichts zu markieren", "Noch kein Diktat seit dem Start.")
             return
         if not self._dictlog.enabled:
-            self._notify("Protokoll ist aus", "In config.toml unter [logging] dictation_log setzen.")
+            self._notify("Protokoll ist aus",
+                         "In der persönlichen Config unter [logging] dictation_log setzen.")
             return
         self._dictlog.write({
             "type": "flag", "ref": last["id"], "mode": last["mode"].value, "output": last["output"],
