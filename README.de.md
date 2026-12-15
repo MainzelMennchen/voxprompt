@@ -16,7 +16,7 @@ die selbst entscheidet, ob ein Diktat ein zu bereinigender Text oder ein Prompt 
 uv run voxprompt
 ```
 
-Es erscheint ein 🎙-Icon in der Menüleiste; über **Quit** lässt es sich beenden.
+Es erscheint ein 🎙-Icon in der Menüleiste; über **Beenden** (englisch: Quit) lässt es sich beenden.
 
 ## Push-to-Talk
 
@@ -230,7 +230,13 @@ und der Sprache, welches der beiden Ergebnisse du bekommst:
 
 Die Benachrichtigung zeigt, was gewählt wurde. Ist der Klassifikator nicht verfügbar,
 wird jedes Diktat bereinigt. Im Menü bleibt nur die Sprache (DE/EN, auch per
-⌃⌥D / ⌃⌥E, einstellbar in [config.toml](config.toml) unter `[hotkeys]`).
+⌃⌥D / ⌃⌥E, einstellbar in [config.toml](config.toml) unter `[hotkeys]`). Sie gilt
+für Diktat und Oberfläche: auf EN sind auch Menü, Mitteilungen, Dialoge und die
+Notch-Anzeige englisch.
+
+**Auf Updates prüfen …** fragt GitHub nach dem neuesten Release und meldet ehrlich,
+was los ist: Update verfügbar, aktuell, noch keine Version veröffentlicht oder keine
+Verbindung. Die App ersetzt sich nicht selbst; ein Update öffnet die Release-Seite.
 
 Zwei weitere Kürzel helfen, die Modelle mit echter Nutzung zu verbessern:
 

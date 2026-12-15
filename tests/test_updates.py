@@ -103,3 +103,46 @@ def test_default_current_ist_paketversion() -> None:
         return httpx.Response(200, json=_release(f"v{updates.__version__}"))
 
     assert check_for_update("o/r", transport=_transport(handler)) is None
+
+
+# --- check(): ehrlicher Status statt "aktuell" bei jedem Problem ---
+
+from voxprompt.updates import check  # noqa: E402
+
+
+def _status(handler) -> str:
+    return check("o/r", current="1.0.0", transport=_transport(handler)).status
+
+
+def test_check_unterscheidet_alle_faelle() -> None:
+    def newer(request):
+        return httpx.Response(200, json={"tag_name": "v1.1.0", "html_url": "https://x"})
+
+    def same(request):
+        return httpx.Response(200, json={"tag_name": "v1.0.0"})
+
+    def no_release(request):
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    def offline(request):
+        raise httpx.ConnectError("kein Netz", request=request)
+
+    def timeout(request):
+        raise httpx.ReadTimeout("zu langsam", request=request)
+
+    def rate_limit(request):
+        return httpx.Response(403, json={"message": "rate limit"})
+
+    def broken(request):
+        return httpx.Response(200, content=b"<html>")
+
+    result = check("o/r", current="1.0.0", transport=_transport(newer))
+    assert (result.status, result.info.version) == ("update", "1.1.0")
+    assert _status(same) == "current"
+    assert _status(no_release) == "no_release"
+    assert _status(offline) == "offline"
+    assert _status(timeout) == "offline"
+    assert (_status(rate_limit), check("o/r", "1.0.0", transport=_transport(rate_limit)).detail) \
+        == ("error", "HTTP 403")
+    assert _status(broken) == "error"
+    assert check("", current="1.0.0").status == "error"

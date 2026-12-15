@@ -6,8 +6,10 @@ Self-Update. Die App fragt das neueste Release ab, vergleicht dessen Tag mit
 das DMG dann selbst von der Release-Seite und ersetzt die App in /Applications —
 die App ersetzt sich NICHT selbst (kein Sparkle nötig, keine Signatur-Fallen).
 
-Alle Funktionen sind fehler-tolerant: kein Netz, 404, kaputtes JSON → None,
-niemals eine Exception (der Update-Check darf das Diktieren nie stören).
+Alle Funktionen sind fehler-tolerant und werfen nie (der Update-Check darf das
+Diktieren nie stören). `check()` sagt dabei ehrlich, was los ist: Update da,
+aktuell, noch kein Release veröffentlicht, keine Verbindung oder anderer Fehler.
+Früher hieß all das gleichermaßen "ist aktuell".
 """
 
 from __future__ import annotations
@@ -55,21 +57,35 @@ def is_newer(latest: str, current: str) -> bool:
     return lv > cv
 
 
-def check_for_update(
+@dataclass(frozen=True)
+class CheckResult:
+    """Ergebnis einer Update-Prüfung.
+
+    status: "update"     -> info ist gesetzt
+            "current"    -> die laufende Version ist die neueste
+            "no_release" -> auf GitHub ist noch kein Release veröffentlicht (404)
+            "offline"    -> keine Verbindung (kein Netz, DNS, Timeout)
+            "error"      -> sonstiger Fehler (detail z. B. "HTTP 403")
+    """
+
+    status: str
+    info: UpdateInfo | None = None
+    detail: str = ""
+
+
+def check(
     repo: str,
     current: str = __version__,
     *,
     timeout: float = 8.0,
     transport: httpx.BaseTransport | None = None,
-) -> UpdateInfo | None:
+) -> CheckResult:
     """Fragt GitHub nach dem neuesten Release von `repo` ("owner/name").
 
-    Gibt UpdateInfo zurück, wenn das Release neuer ist als `current`, sonst None.
-    Leeres `repo`, Netz-/HTTP-/Parsefehler und Drafts/Prereleases -> None.
-    `transport` nur für Tests (httpx.MockTransport).
+    `transport` nur für Tests (httpx.MockTransport). Wirft nie.
     """
     if not repo:
-        return None
+        return CheckResult("error", detail="kein Repo konfiguriert")
     try:
         with httpx.Client(
             timeout=timeout,
@@ -80,17 +96,38 @@ def check_for_update(
             },
         ) as client:
             resp = client.get(GITHUB_LATEST.format(repo=repo))
-        if resp.status_code != 200:
-            return None
+    except httpx.TransportError as exc:
+        return CheckResult("offline", detail=type(exc).__name__)
+    except Exception as exc:
+        return CheckResult("error", detail=type(exc).__name__)
+    if resp.status_code == 404:
+        return CheckResult("no_release")
+    if resp.status_code != 200:
+        return CheckResult("error", detail=f"HTTP {resp.status_code}")
+    try:
         data = resp.json()
-        if data.get("draft") or data.get("prerelease"):
-            return None
         tag = data.get("tag_name") or ""
-        if not tag or not is_newer(tag, current):
-            return None
-        parsed = _parse_version(tag)
-        version = ".".join(str(p) for p in parsed) if parsed else tag
-        url = data.get("html_url") or f"https://github.com/{repo}/releases/latest"
-        return UpdateInfo(version=version, tag=tag, url=url)
     except Exception:
-        return None
+        return CheckResult("error", detail="unlesbare Antwort")
+    # /releases/latest liefert nie Drafts/Prereleases; zur Sicherheit trotzdem prüfen.
+    if data.get("draft") or data.get("prerelease"):
+        return CheckResult("current")
+    if not tag:
+        return CheckResult("error", detail="Release ohne Tag")
+    if not is_newer(tag, current):
+        return CheckResult("current")
+    parsed = _parse_version(tag)
+    version = ".".join(str(p) for p in parsed) if parsed else tag
+    url = data.get("html_url") or f"https://github.com/{repo}/releases/latest"
+    return CheckResult("update", UpdateInfo(version=version, tag=tag, url=url))
+
+
+def check_for_update(
+    repo: str,
+    current: str = __version__,
+    *,
+    timeout: float = 8.0,
+    transport: httpx.BaseTransport | None = None,
+) -> UpdateInfo | None:
+    """Kurzform von check(): UpdateInfo, wenn ein neueres Release da ist, sonst None."""
+    return check(repo, current, timeout=timeout, transport=transport).info

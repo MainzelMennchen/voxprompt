@@ -27,7 +27,7 @@ from pathlib import Path
 
 import rumps
 
-from voxprompt import __version__, audio, context, datalog, dictlog, login_item, models, modes, notch, output, transcribe, updates
+from voxprompt import __version__, audio, context, datalog, dictlog, i18n, login_item, models, modes, notch, output, transcribe, updates
 from voxprompt.audio import Recorder
 from voxprompt.hotkeys import HotkeyListener
 from voxprompt.llm import LLMError, create_llm
@@ -61,11 +61,11 @@ LANGUAGE_LABELS: dict[str, str] = {"de": "DE", "en": "EN"}
 # Config-Schlüssel für die Direkt-Hotkeys je Sprache.
 LANGUAGE_HOTKEY_KEYS = ("lang_de", "lang_en")
 
-# Anzeige der Laya-Entscheidung in der Benachrichtigung.
-RESULT_LABELS: dict[Mode, str] = {
-    Mode.RAW: "Roh",
-    Mode.CLEANUP: "Bereinigt",
-    Mode.PROMPT: "Prompt",
+# Anzeige der Laya-Entscheidung in der Benachrichtigung (Texte in i18n).
+MODE_LABEL_KEYS: dict[Mode, str] = {
+    Mode.RAW: "mode.raw",
+    Mode.CLEANUP: "mode.cleanup",
+    Mode.PROMPT: "mode.prompt",
 }
 
 
@@ -346,20 +346,21 @@ class VoxPromptApp(rumps.App):
             for lang in LANGUAGE_LABELS
         }
         self._login_item = rumps.MenuItem(
-            "Beim Anmelden starten", callback=self._toggle_login_item
+            self._t("menu.login"), callback=self._toggle_login_item
         )
         # Update-Menüpunkt nur, wenn ein Repo konfiguriert ist. Titel/Callback
         # wechseln je nach Zustand (siehe _sync_update_item / _on_update_menu).
         self._update_item = (
-            rumps.MenuItem("Auf Updates prüfen …", callback=self._on_update_menu)
+            rumps.MenuItem(self._t("menu.updates"), callback=self._on_update_menu)
             if self._update_repo
             else None
         )
         menu = [self._language_items[l] for l in LANGUAGE_LABELS] + [None]
         if self._update_item is not None:
             menu.append(self._update_item)
-        menu += [self._login_item, rumps.MenuItem("Lizenzen …", callback=self._on_licenses),
-                 None, rumps.MenuItem("Quit", callback=self._on_quit)]
+        self._licenses_item = rumps.MenuItem(self._t("menu.licenses"), callback=self._on_licenses)
+        self._quit_item = rumps.MenuItem(self._t("menu.quit"), callback=self._on_quit)
+        menu += [self._login_item, self._licenses_item, None, self._quit_item]
         self.menu = menu
         self._sync_login_item()
 
@@ -392,7 +393,7 @@ class VoxPromptApp(rumps.App):
         # Timer auf dem Main-Thread zustellen.
         self._notifications: queue.SimpleQueue = queue.SimpleQueue()
         if _user_config_error:
-            self._notify("Persönliche Config fehlerhaft – wird ignoriert", _user_config_error)
+            self._notify(self._t("config.invalid.title"), _user_config_error)
         self._listener = HotkeyListener(
             push_to_talk=hotkeys.get("push_to_talk", "<alt_r>"),
             on_press=self._start_recording,
@@ -445,30 +446,21 @@ class VoxPromptApp(rumps.App):
             # Alles liegt schon im Hugging-Face-Ordner: per Klon übernehmen, ohne Download
             # und ohne Rückfrage (dauert Sekunden, belegt keinen zusätzlichen Platz).
             print(f"[voxprompt] übernehme aus dem Hugging-Face-Ordner: {names}", flush=True)
-            self._notify("Modelle werden übernommen",
-                         f"{names} liegen schon im Hugging-Face-Ordner – kein Download nötig.")
+            self._notify(self._t("models.import.title"), self._t("models.import.msg", names=names))
             self._downloading = True
             threading.Thread(target=self._download_models, daemon=True).start()
             return
         partial = [name for name, repo in self._missing_models if models.has_partial_download(repo)]
         if partial:
-            message = (
-                f"Der Download von {', '.join(partial)} war nicht vollständig. voxprompt "
-                f"setzt ihn jetzt fort ({names}); der Fortschritt erscheint im "
-                f"Menüleisten-Icon (⬇ %). Danach kannst du normal diktieren."
-            )
+            message = self._t("models.alert.partial", partial=", ".join(partial), names=names)
         else:
-            message = (
-                f"Beim ersten Start lädt voxprompt die benötigten Modelle "
-                f"({names}, mehrere GB) von Hugging Face. Das dauert einmalig ein paar "
-                f"Minuten; der Fortschritt erscheint im Menüleisten-Icon (⬇ %). "
-                f"Danach kannst du normal diktieren."
-            )
-        rumps.alert(title="voxprompt – Modelle werden geladen", message=message, ok="Jetzt laden")
+            message = self._t("models.alert.first", names=names)
+        rumps.alert(title=self._t("models.alert.title"), message=message,
+                    ok=self._t("models.alert.ok"))
         self._downloading = True
         threading.Thread(target=self._download_models, daemon=True).start()
 
-    def _recheck_models(self, result: str = "Rohtext kopiert") -> bool:
+    def _recheck_models(self, result: str = "result.raw_copied") -> bool:
         """Nach einem LLM-Fehler: fehlt ein Modell oder ist es unvollständig, nachladen.
 
         Fängt den Fall ab, dass Dateien erst nach dem Start verschwinden oder ein
@@ -476,15 +468,17 @@ class VoxPromptApp(rumps.App):
         ersten Start bleibt Diktieren währenddessen möglich (Rohtext); scheitert der
         Download (z. B. offline), versucht es das nächste Diktat erneut.
         True, wenn ein Download gestartet wurde oder schon läuft (die Meldung dazu
-        kommt dann von hier, nicht vom Aufrufer).
+        kommt dann von hier, nicht vom Aufrufer). `result` ist der i18n-Schlüssel
+        dessen, was mit dem Diktat passiert ist (z. B. "result.raw_copied").
         """
         with self._download_lock:  # zwei Diktate gleichzeitig: nur ein Download
             return self._recheck_models_locked(result)
 
-    def _recheck_models_locked(self, result: str) -> bool:
+    def _recheck_models_locked(self, result_key: str) -> bool:
+        result = self._t(result_key)
         if self._downloading:
-            self._notify(f"Modelle werden noch geladen – {result}",
-                         f"Fortschritt im Menüleisten-Icon ({int(self._dl_progress * 100)} %).")
+            self._notify(self._t("models.still_loading.title", result=result),
+                         self._t("models.still_loading.msg", pct=int(self._dl_progress * 100)))
             return True
         try:
             missing = models.missing_models(self._config)
@@ -506,8 +500,8 @@ class VoxPromptApp(rumps.App):
         print(f"[voxprompt] Modelle fehlen/unvollständig: {names} — lade nach", flush=True)
         self._missing_models = missing
         self._downloading = True
-        self._notify(f"Modell unvollständig – {result}",
-                     f"Download von {names} wird fortgesetzt (⬇ % im Menüleisten-Icon).")
+        self._notify(self._t("models.incomplete.title", result=result),
+                     self._t("models.incomplete.msg", names=names))
         threading.Thread(target=self._download_models, daemon=True).start()
         return True
 
@@ -528,17 +522,14 @@ class VoxPromptApp(rumps.App):
                     break
                 except models.PermanentDownloadError as exc:
                     print(f"[voxprompt] Modell-Download fehlgeschlagen: {exc}", flush=True)
-                    self._notify("Modell-Download fehlgeschlagen", str(exc))
+                    self._notify(self._t("models.failed.title"), str(exc))
                     return
                 except Exception as exc:
                     print(f"[voxprompt] Modell-Download unterbrochen (Versuch {attempt}): {exc}",
                           flush=True)
                     if attempt == 1:
-                        self._notify(
-                            "Download unterbrochen – wird fortgesetzt",
-                            "Die Verbindung ist schlecht. voxprompt versucht es automatisch "
-                            "weiter; bereits Geladenes bleibt erhalten.",
-                        )
+                        self._notify(self._t("models.interrupted.title"),
+                                     self._t("models.interrupted.msg"))
                     self._dl_waiting = True
                     try:
                         self._dl_retry_wait(DOWNLOAD_RETRY_S)
@@ -548,7 +539,7 @@ class VoxPromptApp(rumps.App):
             self._missing_models = []
             print("[voxprompt] Modelle geladen", flush=True)
             threading.Thread(target=self._get_laya, daemon=True).start()
-            self._notify("Modelle bereit", "Du kannst jetzt diktieren.")
+            self._notify(self._t("models.ready.title"), self._t("models.ready.msg"))
         finally:
             self._downloading = False
             self._dl_progress = 0.0
@@ -567,7 +558,7 @@ class VoxPromptApp(rumps.App):
                 print("[voxprompt] LLM-Server bereits aktiv — übernommen", flush=True)
         except Exception as exc:
             print(f"[voxprompt] LLM-Server-Start fehlgeschlagen: {exc}", flush=True)
-            self._notify("LLM-Server", f"Start fehlgeschlagen: {exc}")
+            self._notify(self._t("server.title"), self._t("server.failed.msg", error=exc))
 
     def _register_exit_hooks(self) -> None:
         """Cleanup bei Quit, Signalen (launchctl unload, kill, Ctrl-C) und Exit."""
@@ -640,7 +631,7 @@ class VoxPromptApp(rumps.App):
                     self._laya_error = str(exc)
             if self._laya_error:
                 print(f"[voxprompt] Laya nicht verfügbar: {self._laya_error}", flush=True)
-                self._notify("Auto-Modus: Laya nicht verfügbar", "Diktate werden nur bereinigt.")
+                self._notify(self._t("laya.unavailable.title"), self._t("laya.unavailable.msg"))
             return self._laya
 
     def _decide_mode(
@@ -679,10 +670,10 @@ class VoxPromptApp(rumps.App):
         """Kürzel: letztes Diktat im anderen Modus neu erzeugen (Laya lag falsch)."""
         last = self._last
         if last is None:
-            self._notify("Nichts zu korrigieren", "Noch kein Diktat seit dem Start.")
+            self._notify(self._t("correct.nothing.title"), self._t("no_dictation.msg"))
             return
         if self._processing:
-            self._notify("Bitte kurz warten", "Ein Diktat wird gerade verarbeitet.")
+            self._notify(self._t("busy.title"), self._t("busy.msg"))
             return
         self._begin_processing()
         threading.Thread(target=self._run_correction, args=(last,), daemon=True).start()
@@ -706,10 +697,11 @@ class VoxPromptApp(rumps.App):
                 )
             except Exception as exc:
                 print(f"[voxprompt] Korrektur fehlgeschlagen: {exc}", flush=True)
-                self._notify("Korrektur fehlgeschlagen", str(exc))
+                self._notify(self._t("correct.failed.title"), str(exc))
                 return
             print(f"[voxprompt] Korrektur: {last['mode'].value} -> {new_mode.value}", flush=True)
-            self._deliver(final, f"Korrigiert: {RESULT_LABELS[new_mode]} – einfügen mit ⌘V", new_mode)
+            self._deliver(final, self._t("correct.done.title", label=self._mode_label(new_mode)),
+                          new_mode)
             self._dictlog.write({
                 "type": "correction",
                 "ref": last["id"],
@@ -729,17 +721,16 @@ class VoxPromptApp(rumps.App):
         """Kürzel: letztes Ergebnis als schlecht markieren (für die nächste Trainingsrunde)."""
         last = self._last
         if last is None:
-            self._notify("Nichts zu markieren", "Noch kein Diktat seit dem Start.")
+            self._notify(self._t("flag.nothing.title"), self._t("no_dictation.msg"))
             return
         if not self._dictlog.enabled:
-            self._notify("Protokoll ist aus",
-                         "In der persönlichen Config unter [logging] dictation_log setzen.")
+            self._notify(self._t("flag.log_off.title"), self._t("flag.log_off.msg"))
             return
         self._dictlog.write({
             "type": "flag", "ref": last["id"], "mode": last["mode"].value, "output": last["output"],
         })
         print(f"[voxprompt] markiert: {last['id']}", flush=True)
-        self._notify("Als schlecht markiert", "Wird beim nächsten Training berücksichtigt.")
+        self._notify(self._t("flag.done.title"), self._t("flag.done.msg"))
 
     # --- Sprach-Umschaltung ---
 
@@ -754,12 +745,29 @@ class VoxPromptApp(rumps.App):
             return
         self._language = lang
         print(f"[voxprompt] Sprache: {lang}", flush=True)
-        self._notify("Sprache", LANGUAGE_LABELS[lang])
-        # Häkchen wird vom Timer (Main-Thread) synchronisiert.
+        # Die Oberfläche folgt der Diktatsprache; die Meldung kommt schon in der neuen.
+        self._notify(self._t("language.title"), self._t("language.msg"))
+        # Häkchen und Menütexte werden vom Timer (Main-Thread) synchronisiert.
 
     def _sync_language_menu(self) -> None:
         for lang, item in self._language_items.items():
             item.state = 1 if lang == self._language else 0
+        # Feste Menütexte in der aktuellen Sprache (der Update-Eintrag folgt in
+        # _sync_update_item, weil sein Text auch vom Update-Status abhängt).
+        for item, key in ((self._login_item, "menu.login"),
+                          (self._licenses_item, "menu.licenses"),
+                          (self._quit_item, "menu.quit")):
+            want = self._t(key)
+            if item.title != want:
+                item.title = want
+
+    # --- Texte der Oberfläche (folgen der Diktatsprache) ---
+
+    def _t(self, key: str, **values: object) -> str:
+        return i18n.t(self._language, key, **values)
+
+    def _mode_label(self, mode: Mode) -> str:
+        return self._t(MODE_LABEL_KEYS[mode])
 
     # --- Login-Item (Start beim Anmelden) ---
 
@@ -773,23 +781,18 @@ class VoxPromptApp(rumps.App):
     def _toggle_login_item(self, _sender) -> None:  # noqa: ANN001
         if not login_item.usable():
             # Im Dev-Betrieb (kein .app-Bundle) nicht möglich.
-            self._notify(
-                "Start beim Anmelden",
-                "Funktioniert nur in der installierten voxprompt.app.",
-            )
+            self._notify(self._t("login.title"), self._t("login.dev_only.msg"))
             self._sync_login_item()
             return
         try:
             want = not login_item.is_enabled()
             login_item.set_enabled(want)
             print(f"[voxprompt] Login-Item {'aktiviert' if want else 'deaktiviert'}", flush=True)
-            self._notify(
-                "Start beim Anmelden",
-                "aktiviert" if want else "deaktiviert",
-            )
+            self._notify(self._t("login.title"),
+                         self._t("login.enabled" if want else "login.disabled"))
         except Exception as exc:
             print(f"[voxprompt] Login-Item-Fehler: {exc}", flush=True)
-            self._notify("Start beim Anmelden – Fehler", str(exc))
+            self._notify(self._t("login.error.title"), str(exc))
         finally:
             self._sync_login_item()
 
@@ -861,9 +864,10 @@ class VoxPromptApp(rumps.App):
     def _start_recording(self) -> None:
         self._mark_activity()
         if not self._models_ready:
-            msg = "Modelle werden noch geladen …" if self._downloading else "Modelle nicht bereit"
+            msg = self._t("models.not_ready.loading" if self._downloading
+                          else "models.not_ready.missing")
             print(f"[voxprompt] {msg} — Aufnahme verschoben", flush=True)
-            self._notify("Noch nicht bereit", msg)
+            self._notify(self._t("models.not_ready.title"), msg)
             return
         # Ziel-App merken, solange sie noch vorne ist (Signal für Laya).
         self._recording_app = context.frontmost_app() if self._mode == Mode.AUTO else None
@@ -871,7 +875,7 @@ class VoxPromptApp(rumps.App):
             self._recorder.start()
             print("[voxprompt] Aufnahme läuft …", flush=True)
         except Exception as exc:
-            self._notify("Aufnahme-Fehler", str(exc))
+            self._notify(self._t("rec.error.title"), str(exc))
             print(f"[voxprompt] Aufnahme-Start fehlgeschlagen: {exc}", flush=True)
 
     def _stop_recording(self) -> None:
@@ -880,7 +884,7 @@ class VoxPromptApp(rumps.App):
             wav_path = self._recorder.stop()
         except Exception as exc:
             self._end_processing()  # Fehler → zurück zu Idle
-            self._notify("Aufnahme-Fehler", str(exc))
+            self._notify(self._t("rec.error.title"), str(exc))
             print(f"[voxprompt] Aufnahme-Stop fehlgeschlagen: {exc}", flush=True)
             return
         if not wav_path:
@@ -911,7 +915,7 @@ class VoxPromptApp(rumps.App):
         Aufnahme weiter. Sie wird hier normal beendet und verarbeitet, statt sie
         zu verwerfen — das Gesagte ist ja aufgezeichnet.
         """
-        self._notify("Hotkey wiederhergestellt", "macOS hatte die Tastenerkennung deaktiviert.")
+        self._notify(self._t("hotkey.recovered.title"), self._t("hotkey.recovered.msg"))
         if self._recorder.is_recording:
             print("[voxprompt] hängende Aufnahme nach Tap-Timeout — beende sie", flush=True)
             self._stop_recording()
@@ -927,10 +931,8 @@ class VoxPromptApp(rumps.App):
             "beende sie (verlorenes Loslassen?)",
             flush=True,
         )
-        self._notify(
-            "Aufnahme automatisch beendet",
-            f"Maximaldauer ({self._max_recording_seconds:.0f}s) erreicht.",
-        )
+        self._notify(self._t("rec.auto_stopped.title"),
+                     self._t("rec.auto_stopped.msg", seconds=f"{self._max_recording_seconds:.0f}"))
         # Nicht auf dem UI-Timer blockieren: stop() schreibt die WAV-Datei.
         threading.Thread(target=self._stop_recording, daemon=True).start()
 
@@ -976,8 +978,8 @@ class VoxPromptApp(rumps.App):
             ):
                 rec["status"] = "silence"
                 print("[voxprompt] Stille erkannt — übersprungen", flush=True)
-                self._notify("Stille", "Keine Sprache erkannt — nichts transkribiert.")
-                self._island_note("Keine Sprache erkannt")
+                self._notify(self._t("silence.title"), self._t("silence.msg"))
+                self._island_note("island.no_speech")
                 return
             rec["audio"] = self._dictlog.keep_audio(wav_path, rec_id)
 
@@ -994,9 +996,9 @@ class VoxPromptApp(rumps.App):
                 rec.update(status="transcribe_error", error=str(exc))
                 print(f"[voxprompt] Transkription fehlgeschlagen: {exc}", flush=True)
                 if not (isinstance(exc, FileNotFoundError)
-                        and self._recheck_models("nichts transkribiert")):
-                    self._notify("Transkription fehlgeschlagen", str(exc))
-                self._island_note("Nichts transkribiert")
+                        and self._recheck_models("result.nothing_transcribed")):
+                    self._notify(self._t("transcribe.failed.title"), str(exc))
+                self._island_note("island.nothing_transcribed")
                 return
             timings["transcribe_s"] = round(time.monotonic() - t0, 2)
             rec["transcript"] = raw
@@ -1005,8 +1007,8 @@ class VoxPromptApp(rumps.App):
             if not raw or transcribe.looks_like_hallucination(raw):
                 rec["status"] = "hallucination"
                 print(f"[voxprompt] verworfen (Halluzination/leer): {raw!r}", flush=True)
-                self._notify("Verworfen", "Unsicheres oder leeres Transkript verworfen.")
-                self._island_note("Verworfen")
+                self._notify(self._t("discarded.title"), self._t("discarded.msg"))
+                self._island_note("island.discarded")
                 return
 
             # 3b. Auto-Modus: Laya wählt Bereinigt oder Prompt (Ziel-App + Sprache + Text).
@@ -1022,7 +1024,7 @@ class VoxPromptApp(rumps.App):
                 rec["target"] = info.pop("target", None)
                 rec["laya"] = info
                 print(f"[voxprompt] Auto -> {mode.value} ({reason})", flush=True)
-                auto_label = f" ({RESULT_LABELS[mode]})"
+                auto_label = f" ({self._mode_label(mode)})"
             rec["mode"] = mode.value
 
             # 4. Nachbearbeitung im aktiven Modus; LLM-Fehler -> Rohtext-Fallback.
@@ -1045,7 +1047,7 @@ class VoxPromptApp(rumps.App):
                     prompt_set=self._prompt_set,
                 )
                 rec["status"] = "ok"
-                title = f"Text bereit{auto_label} – einfügen mit ⌘V"
+                title = self._t("result.ready.title", auto=auto_label)
                 kind = "done"
                 if (
                     mode == Mode.PROMPT
@@ -1061,15 +1063,15 @@ class VoxPromptApp(rumps.App):
                 rec.update(status="llm_error", error=str(exc))
                 print(f"[voxprompt] LLM-Fehler, nutze Rohtext: {exc}", flush=True)
                 if not self._recheck_models():
-                    self._notify("LLM nicht verfügbar – Rohtext kopiert", str(exc))
+                    self._notify(self._t("llm.unavailable.title"), str(exc))
                 final = raw
-                title = f"Rohtext bereit{auto_label} – einfügen mit ⌘V"
+                title = self._t("result.raw_ready.title", auto=auto_label)
                 kind = "raw"
             except Exception as exc:
                 rec.update(status="error", error=str(exc))
                 print(f"[voxprompt] Nachbearbeitung fehlgeschlagen: {exc}", flush=True)
-                self._notify("Nachbearbeitung fehlgeschlagen", str(exc))
-                self._island_note("Fehler")
+                self._notify(self._t("post.failed.title"), str(exc))
+                self._island_note("island.error")
                 return
             timings["llm_s"] = round(time.monotonic() - t0, 2)
             rec["output"] = final
@@ -1099,7 +1101,8 @@ class VoxPromptApp(rumps.App):
         output.to_clipboard(text)
         print(f"[voxprompt] Ergebnis ({mode.value}) in Zwischenablage: {text}", flush=True)
         self._island_model.result(
-            kind, time.monotonic(), "Rohtext bereit" if kind == "raw" else "Text bereit", "⌘V"
+            kind, time.monotonic(),
+            self._t("island.raw_ready" if kind == "raw" else "island.ready"), "⌘V",
         )
         if self._auto_paste:
             try:
@@ -1108,13 +1111,14 @@ class VoxPromptApp(rumps.App):
                 print("[voxprompt] auto-paste ausgeführt", flush=True)
             except Exception as exc:
                 print(f"[voxprompt] Auto-Paste fehlgeschlagen: {exc}", flush=True)
-                self._notify("Auto-Paste fehlgeschlagen", f"{exc} (Text liegt in der Zwischenablage)")
+                self._notify(self._t("autopaste.failed.title"),
+                             self._t("autopaste.failed.msg", error=exc))
         preview = text if len(text) <= 80 else text[:77] + "…"
         self._notify(title, preview)
 
-    def _island_note(self, title: str) -> None:
-        """Kurzer Hinweis an der Notch, wenn ein Diktat nichts ergeben hat."""
-        self._island_model.result("nothing", time.monotonic(), title)
+    def _island_note(self, key: str) -> None:
+        """Kurzer Hinweis an der Notch, wenn ein Diktat nichts ergeben hat (i18n-Schlüssel)."""
+        self._island_model.result("nothing", time.monotonic(), self._t(key))
 
     def _on_paste_key(self) -> None:
         """⌘V wurde gedrückt (Hotkey-Worker-Thread): Hinweis an der Notch ausblenden."""
@@ -1136,6 +1140,7 @@ class VoxPromptApp(rumps.App):
             time.monotonic(),
             recording=self._recorder.is_recording,
             rec_seconds=self._recorder.recording_seconds,
+            rec_title=self._t("island.recording"),
             phase=phase.value if phase else ("transcribing" if self._processing else None),
         )
         try:
@@ -1158,16 +1163,26 @@ class VoxPromptApp(rumps.App):
     def _check_updates(self, notify_if_current: bool) -> None:
         """Fragt GitHub ab; bei neuerer Version -> Notification + Menü-Hinweis."""
         try:
-            info = updates.check_for_update(self._update_repo)
+            result = updates.check(self._update_repo)
+            info = result.info
+            print(f"[voxprompt] Update-Prüfung: {result.status} {result.detail}".rstrip(), flush=True)
             if info is not None:
                 self._pending_update = info
                 print(f"[voxprompt] Update verfügbar: {info.version} ({info.url})", flush=True)
-                self._notify(
-                    "Update verfügbar",
-                    f"voxprompt {info.version} ist verfügbar — im Menü herunterladen.",
-                )
+                self._notify(self._t("update.available.title"),
+                             self._t("update.available.msg", version=info.version))
             elif notify_if_current:
-                self._notify("Kein Update", f"voxprompt {__version__} ist aktuell.")
+                # Ehrlich melden, statt bei jedem Problem "ist aktuell" zu sagen.
+                if result.status == "current":
+                    title, msg = "update.current.title", "update.current.msg"
+                elif result.status == "no_release":
+                    title, msg = "update.no_release.title", "update.no_release.msg"
+                elif result.status == "offline":
+                    title, msg = "update.failed.title", "update.offline.msg"
+                else:
+                    title, msg = "update.failed.title", "update.error.msg"
+                self._notify(self._t(title),
+                             self._t(msg, version=__version__, detail=result.detail))
         except Exception as exc:  # updates.* wirft eigentlich nie
             print(f"[voxprompt] Update-Check fehlgeschlagen: {exc}", flush=True)
         finally:
@@ -1178,7 +1193,7 @@ class VoxPromptApp(rumps.App):
         if self._pending_update is not None:
             webbrowser.open(self._pending_update.url)
             return
-        self._notify("Update-Prüfung", "Suche nach Updates …")
+        self._notify(self._t("update.searching.title"), self._t("update.searching.msg"))
         self._start_update_check(notify_if_current=True)
 
     def _sync_update_item(self) -> None:
@@ -1186,9 +1201,9 @@ class VoxPromptApp(rumps.App):
         if self._update_item is None:
             return
         if self._pending_update is not None:
-            want = f"⬆︎ Update auf {self._pending_update.version} laden"
+            want = self._t("menu.update_available", version=self._pending_update.version)
         else:
-            want = "Auf Updates prüfen …"
+            want = self._t("menu.updates")
         if self._update_item.title != want:
             self._update_item.title = want
         # Periodischer Re-Check (nur wenn Intervall gesetzt und kein Update offen).

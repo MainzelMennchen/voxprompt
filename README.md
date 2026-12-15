@@ -16,7 +16,7 @@ that decides by itself whether a dictation is text to clean up or a prompt for a
 uv run voxprompt
 ```
 
-A 🎙 icon appears in the menu bar; use **Quit** to exit.
+A 🎙 icon appears in the menu bar; use **Quit** (German: Beenden) to exit.
 
 ## Push-to-talk
 
@@ -227,7 +227,13 @@ of the two results you get:
 
 The notification shows which one was chosen. If the classifier is not available,
 every dictation is cleaned up. The menu only offers the language (DE/EN, also via
-⌃⌥D / ⌃⌥E, configurable in [config.toml](config.toml) under `[hotkeys]`).
+⌃⌥D / ⌃⌥E, configurable in [config.toml](config.toml) under `[hotkeys]`). It applies
+to dictation and interface: with EN, the menu, notifications, dialogs and the notch
+indicator are in English too.
+
+**Check for Updates …** asks GitHub for the latest release and says honestly what is
+going on: update available, up to date, no release published yet, or no connection.
+The app does not replace itself; an update opens the release page.
 
 Two more shortcuts help improve the models with real use:
 

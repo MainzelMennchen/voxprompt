@@ -79,7 +79,7 @@ class IslandModel:
                 self._pasted_at = now
 
     def state(self, now: float, recording: bool, rec_seconds: float = 0.0,
-              phase: str | None = None) -> IslandState:
+              phase: str | None = None, rec_title: str = "Aufnahme") -> IslandState:
         with self._lock:
             if recording:
                 if self._rec_start is None:
@@ -87,7 +87,7 @@ class IslandModel:
                     self._result = None  # neues Diktat: alter Hinweis ist erledigt
                 secs = int(rec_seconds)
                 return IslandState("recording", now - self._rec_start < INTRO_S,
-                                   "Aufnahme", f"{secs // 60}:{secs % 60:02d}")
+                                   rec_title, f"{secs // 60}:{secs % 60:02d}")
             self._rec_start = None
             if phase:
                 # Bewusst ohne Text: rechts laufen nur drei Punkte (siehe NotchIsland).
