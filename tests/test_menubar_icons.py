@@ -28,6 +28,41 @@ def test_icons_vorhanden_monochrom_und_retina(name) -> None:
     assert sorted(sizes) == [(20, 20), (40, 40)]
 
 
+def _margins(alpha: Image.Image) -> tuple[float, float, float, float]:
+    """Ränder (oben, unten, links, rechts) mit Teilpixeln: Kanten über die Deckkraft."""
+    w, h = alpha.size
+    px = alpha.load()
+    rows = [sum(px[x, y] for x in range(w)) / 255 for y in range(h)]
+    cols = [sum(px[x, y] for y in range(h)) / 255 for x in range(w)]
+
+    def edges(v: list[float]) -> tuple[float, float]:
+        # erste/letzte belegte Zeile, anteilig nach Deckkraft der Randzeile
+        m = max(v)
+        inner = [i for i, x in enumerate(v) if x > 0.02 * m]
+        first, last = inner[0], inner[-1]
+        return first + 1 - min(1, v[first] / m * 4), len(v) - 1 - last + 1 - min(1, v[last] / m * 4)
+
+    top, bottom = edges(rows)
+    left, right = edges(cols)
+    return top, bottom, left, right
+
+
+@pytest.mark.parametrize("name", app_mod.ICON_FILES.values())
+def test_icons_sitzen_mittig(name) -> None:
+    """Das Glyph sitzt mittig im Bild, sonst steht es in der Menüleiste schief.
+
+    macOS zentriert das Bild, nicht das Glyph darin; das Mikrofon stand früher 1 pt zu hoch.
+    """
+    img = Image.open(ASSETS / name)
+    for i in range(img.n_frames):
+        img.seek(i)
+        frame = img.convert("RGBA")
+        top, bottom, left, right = _margins(frame.getchannel("A"))
+        tol = frame.width / 20  # höchstens 1 Pixel bei 20 px (0,5 pt)
+        assert abs(top - bottom) <= tol, (name, frame.size, top, bottom)
+        assert abs(left - right) <= tol, (name, frame.size, left, right)
+
+
 @pytest.fixture
 def vox(monkeypatch):
     monkeypatch.setattr(app_mod, "_load_config", lambda: {"llm": {"llm_backend": "endpoint"}})

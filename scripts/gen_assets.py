@@ -92,11 +92,34 @@ def _draw_thought_cloud(img: Image.Image, color: tuple[int, int, int, int]) -> N
     circle(0.14, 0.85, 0.04)
 
 
+def _center(img: Image.Image) -> Image.Image:
+    """Schiebt den sichtbaren Teil des Glyphs genau in die Bildmitte.
+
+    macOS zentriert das ganze Bild in der Menüleiste, nicht das Glyph darin: sitzt das
+    Glyph im Bild zu hoch (das Mikrofon hatte oben 3, unten 5 px Rand), steht es
+    auch in der Leiste zu hoch. Maßgeblich ist der Begrenzungsrahmen des Glyphs.
+    """
+    box = img.getchannel("A").getbbox()
+    if box is None:
+        return img
+    left, top, right, bottom = box
+    dx = round((img.width - (left + right)) / 2)
+    dy = round((img.height - (top + bottom)) / 2)
+    if not dx and not dy:
+        return img
+    out = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    out.paste(img, (dx, dy))
+    return out
+
+
 def _render(draw, size: int, color=(0, 0, 0, 255), oversample: int = 8) -> Image.Image:
-    """Zeichnet in hoher Auflösung und verkleinert (glatte Kanten wie Systemsymbole)."""
+    """Zeichnet in hoher Auflösung, zentriert und verkleinert (glatte Kanten wie Systemsymbole).
+
+    Zentriert wird in der hohen Auflösung, also auf 1/oversample Pixel genau.
+    """
     big = Image.new("RGBA", (size * oversample, size * oversample), (0, 0, 0, 0))
     draw(big, color)
-    return big.resize((size, size), Image.LANCZOS)
+    return _center(big).resize((size, size), Image.LANCZOS)
 
 
 def make_placeholder() -> None:
