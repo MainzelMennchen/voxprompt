@@ -102,7 +102,7 @@ def test_required_models_laya_aus_dem_hub_nur_ohne_lokalen_ordner() -> None:
 
 
 def test_bundle_config_laedt_e4b_und_laya() -> None:
-    """Die Verteil-Config zeigt auf E4B v2.5 und Laya, alle Modelle an einen Commit gebunden."""
+    """Die Verteil-Config zeigt auf E4B v3 und Laya, alle Modelle an einen Commit gebunden."""
     import tomllib
     from pathlib import Path
 
