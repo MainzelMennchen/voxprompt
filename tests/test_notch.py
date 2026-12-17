@@ -315,12 +315,78 @@ def test_echte_anzeige_rendert_alle_zustaende(monkeypatch) -> None:
         ):
             island.render(state)
         island.render(notch.IslandState("processing", False, "Verarbeite"))
+        from Foundation import NSDate as _D, NSRunLoop as _R
+
+        _R.currentRunLoop().runUntilDate_(_D.dateWithTimeIntervalSinceNow_(0.5))
+        assert island.check()[0], island.check()  # eingeblendet, aktueller Bereich
         assert all(d.layer().animationForKey_("welle") for d in island._dots.subviews())
         island.render(notch.HIDDEN)
         assert not any(d.layer().animationForKey_("welle") for d in island._dots.subviews())
         assert not island._panel.canBecomeKeyWindow()  # nimmt nie den Fokus
         assert island._panel.ignoresMouseEvents()
-        island.close()  # Neuaufbau nach Fehler: Fenster weg
-        assert not island._panel.isVisible()
+        # Eingeklappt bleibt das Fenster eingereiht (unsichtbar), damit es auch über
+        # Apps im Vollbild erscheint; die Form selbst ist durchsichtig.
+        from Foundation import NSDate, NSRunLoop
+
+        NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(0.6))
+        assert island._panel.isVisible() and island._island.alphaValue() == 0.0
+        assert island._space_observer is not None
+        island._on_space_change(None)  # Wechsel des Schreibtischs: wieder einreihen
+        assert island._panel.isVisible()
+        island.close()  # Neuaufbau nach Fehler: Fenster und Beobachter weg
+        assert not island._panel.isVisible() and island._space_observer is None
     finally:
         island._panel.orderOut_(None)
+
+
+# --- Selbstprüfung und Neuaufbau (lange laufende App, Ruhezustand) ---
+
+
+def test_unsichtbares_fenster_wird_neu_aufgebaut(vox, monkeypatch, _keine_notch_fenster) -> None:
+    v = vox()
+    t = [1000.0]
+    monkeypatch.setattr(app_mod.time, "monotonic", lambda: t[0])
+    v._processing_phase = ProcessingPhase.PROMPTING  # sichtbarer Zustand
+    v._refresh_ui(None)
+    erste = _keine_notch_fenster.instances[-1]
+    erste.check = lambda: (False, "isOnActiveSpace=False")
+    erste.close = lambda: None
+    t[0] += app_mod.ISLAND_CHECK_AFTER_S + 0.1
+    v._refresh_ui(None)  # Prüfung schlägt fehl -> verworfen
+    assert v._island is None
+    v._refresh_ui(None)  # neues Fenster
+    zweite = _keine_notch_fenster.instances[-1]
+    assert zweite is not erste and v._island is zweite
+    # Ist auch das neue unsichtbar, nicht sofort wieder neu bauen (höchstens alle 20 s).
+    zweite.check = lambda: (False, "isOnActiveSpace=False")
+    t[0] += app_mod.ISLAND_CHECK_AFTER_S + 0.1
+    v._refresh_ui(None)
+    assert v._island is zweite
+
+
+def test_sichtbares_fenster_bleibt(vox, monkeypatch, _keine_notch_fenster) -> None:
+    v = vox()
+    t = [1000.0]
+    monkeypatch.setattr(app_mod.time, "monotonic", lambda: t[0])
+    v._processing_phase = ProcessingPhase.PROMPTING
+    v._refresh_ui(None)
+    erste = _keine_notch_fenster.instances[-1]
+    erste.check = lambda: (True, "occlusionVisible=False")  # nur verdeckt: bleibt
+    t[0] += 5
+    v._refresh_ui(None)
+    assert v._island is erste
+
+
+def test_nach_aufwachen_neu_aufbauen_aber_nicht_mitten_in_der_anzeige(
+        vox, _keine_notch_fenster) -> None:
+    v = vox()
+    v._processing_phase = ProcessingPhase.PROMPTING
+    v._refresh_ui(None)
+    erste = _keine_notch_fenster.instances[-1]
+    erste.close = lambda: None
+    erste.needs_rebuild = True
+    v._refresh_ui(None)  # sichtbar: noch warten
+    assert v._island is erste
+    v._processing_phase = None
+    v._refresh_ui(None)  # eingeklappt: jetzt neu
+    assert v._island is None

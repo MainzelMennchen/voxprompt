@@ -60,6 +60,10 @@ DEFAULT_MAX_RECORDING_SECONDS = 120.0
 # in Folge (ohne gelungene Anzeige dazwischen) bleibt sie bis zum Neustart aus.
 ISLAND_RETRY_S = 5.0
 ISLAND_MAX_FAILURES = 5
+# Selbstprüfung: so lange nach dem Einblenden fragen, ob macOS das Fenster sichtbar meldet;
+# sonst neu aufbauen, höchstens einmal je ISLAND_REBUILD_MIN_S.
+ISLAND_CHECK_AFTER_S = 0.6
+ISLAND_REBUILD_MIN_S = 20.0
 
 # Menü-Beschriftung + Reihenfolge der Sprachen.
 LANGUAGE_LABELS: dict[str, str] = {"de": "DE", "en": "EN"}
@@ -199,6 +203,9 @@ class VoxPromptApp(rumps.App):
         )
         self._island_failures = 0
         self._island_retry_at = 0.0
+        self._island_shown_at: float | None = None  # seit wann sichtbar (für die Prüfung)
+        self._island_checked = False
+        self._island_last_rebuild = -1e9
 
         # Nachbearbeitung: LLM-Backend (endpoint|inprocess) + aktiver Modus.
         self._llm = create_llm(config)
@@ -1162,6 +1169,54 @@ class VoxPromptApp(rumps.App):
             self._island_failed("Fehler beim Zeichnen", exc)
             return
         self._island_failures = 0
+        self._check_island(state)
+
+    def _rebuild_island(self, reason: str) -> None:
+        """Fenster verwerfen; der nächste UI-Tick baut ein neues auf."""
+        print(f"[voxprompt] Notch-Anzeige neu aufgebaut: {reason}", flush=True)
+        old, self._island = self._island, None
+        with contextlib.suppress(Exception):
+            old.close()
+        self._island_retry_at = 0.0
+        self._island_shown_at = None
+        self._island_last_rebuild = time.monotonic()
+
+    def _check_island(self, state) -> None:  # noqa: ANN001
+        """Nach Aufwachen/Bildschirmwechsel neu aufbauen; kurz nach dem Einblenden prüfen,
+        ob das Fenster wirklich zu sehen ist (sonst neu aufbauen und ins Log schreiben)."""
+        island = self._island
+        if getattr(island, "needs_rebuild", False):
+            if state.kind == "hidden":  # nicht mitten in einer Anzeige
+                self._rebuild_island("Aufwachen oder Bildschirmwechsel")
+            return
+        now = time.monotonic()
+        if state.kind == "hidden":
+            self._island_shown_at, self._island_checked = None, False
+            return
+        if self._island_shown_at is None:
+            self._island_shown_at = now
+        if self._island_checked or now - self._island_shown_at < ISLAND_CHECK_AFTER_S:
+            return
+        self._island_checked = True
+        check = getattr(island, "check", None)
+        if check is None:
+            return
+        ok, info = check()
+        if ok and not info:
+            return
+        front = ""
+        with contextlib.suppress(Exception):
+            import AppKit
+
+            app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            front = f" vorne={app.localizedName()}"
+        if ok:  # nur als verdeckt gemeldet: festhalten, nicht neu bauen
+            print(f"[voxprompt] Notch-Anzeige evtl. verdeckt ({info}{front})", flush=True)
+        elif now - self._island_last_rebuild >= ISLAND_REBUILD_MIN_S:
+            self._rebuild_island(f"nicht auf dem aktuellen Bereich ({info}{front})")
+        else:
+            print(f"[voxprompt] Notch-Anzeige nicht auf dem aktuellen Bereich ({info}{front}), "
+                  "kürzlich schon neu aufgebaut", flush=True)
 
     def _island_failed(self, what: str, exc: Exception) -> None:
         """Notch-Fehler: altes Fenster weg, nach einer Pause neu aufbauen; bei Dauerfehler aus."""

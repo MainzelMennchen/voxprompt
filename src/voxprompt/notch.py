@@ -20,6 +20,8 @@ Ohne Notch (externer Monitor, ältere Macs) erscheint dieselbe Form oben in der 
 
 from __future__ import annotations
 
+import contextlib
+
 import threading
 from dataclasses import dataclass
 
@@ -181,7 +183,11 @@ def _menu_bar_height(screen) -> float:  # noqa: ANN001
 class NotchIsland:
     """Zeichnet IslandState an der Notch. Nur auf dem Main-Thread benutzen."""
 
-    def __init__(self, icon_paths: dict[str, str | None]) -> None:
+    def __init__(self, icon_paths: dict[str, str | None], stay_ordered: bool = True) -> None:
+        """stay_ordered: Fenster nie wegnehmen, nur unsichtbar machen, und nach jedem Wechsel
+        von Schreibtisch oder Vollbild-App wieder nach vorn holen. Ein weggenommenes Fenster
+        erscheint sonst nicht über Apps im Vollbild (es bleibt dem alten Schreibtisch zugeordnet).
+        """
         import AppKit
         import objc
         from Quartz import CABasicAnimation, CACurrentMediaTime, CAMediaTimingFunction
@@ -192,6 +198,13 @@ class NotchIsland:
         self._CACurrentMediaTime = CACurrentMediaTime
         self._shown_key: tuple | None = None
         self._screen_key: tuple | None = None
+        self._stay_ordered = stay_ordered
+        self._space_observer = None
+        self._observers: list = []
+        # Nach Aufwachen oder Bildschirmwechsel: Fenster neu aufbauen lassen (die App fragt
+        # needs_rebuild ab). Nach Stunden mit Ruhezustand zeigte das alte Fenster sonst
+        # manchmal nichts mehr über Apps im Vollbild, bis zum Neustart.
+        self.needs_rebuild = False
 
         panel_cls = _panel_class(AppKit, objc)
         style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
@@ -275,6 +288,41 @@ class NotchIsland:
         self._has_notch = False
         self._place()
         self._apply(HIDDEN, animate=False)
+        if stay_ordered:
+            self._panel.orderFrontRegardless()  # unsichtbar (Form transparent), aber da
+            center = AppKit.NSWorkspace.sharedWorkspace().notificationCenter()
+            self._space_observer = center.addObserverForName_object_queue_usingBlock_(
+                AppKit.NSWorkspaceActiveSpaceDidChangeNotification, None,
+                AppKit.NSOperationQueue.mainQueue(), self._on_space_change)
+        main = AppKit.NSOperationQueue.mainQueue()
+        ws_center = AppKit.NSWorkspace.sharedWorkspace().notificationCenter()
+        self._observers.append((ws_center, ws_center.addObserverForName_object_queue_usingBlock_(
+            AppKit.NSWorkspaceDidWakeNotification, None, main, self._request_rebuild)))
+        app_center = AppKit.NSNotificationCenter.defaultCenter()
+        self._observers.append((app_center, app_center.addObserverForName_object_queue_usingBlock_(
+            AppKit.NSApplicationDidChangeScreenParametersNotification, None, main,
+            self._request_rebuild)))
+
+    def _request_rebuild(self, _note) -> None:  # noqa: ANN001
+        self.needs_rebuild = True
+
+    def check(self) -> tuple[bool, str]:
+        """Nach dem Einblenden: (ok, Werte fürs Log). ok, wenn macOS das Fenster eingeblendet
+        und auf dem aktuellen Bereich meldet. Die Verdeckung meldet macOS nicht immer
+        zuverlässig; sie steht nur im Text."""
+        p = self._panel
+        on_space = bool(p.isVisible() and p.isOnActiveSpace())
+        visible_bit = bool(p.occlusionState() & self._AppKit.NSWindowOcclusionStateVisible)
+        f = p.frame()
+        info = (f"isVisible={p.isVisible()} isOnActiveSpace={p.isOnActiveSpace()} "
+                f"occlusionVisible={visible_bit} frame=({f.origin.x:.0f},{f.origin.y:.0f},"
+                f"{f.size.width:.0f}x{f.size.height:.0f}) level={p.level()}")
+        return on_space, ("" if visible_bit else info)
+
+    def _on_space_change(self, _note) -> None:  # noqa: ANN001
+        """Neuer Schreibtisch oder Vollbild-App: Fenster dort wieder einreihen."""
+        with contextlib.suppress(Exception):
+            self._panel.orderFrontRegardless()
 
     def _label(self, font):  # noqa: ANN001, ANN202
         AppKit = self._AppKit
@@ -288,6 +336,13 @@ class NotchIsland:
 
     def close(self) -> None:
         """Fenster endgültig schließen (vor einem Neuaufbau nach einem Fehler)."""
+        if self._space_observer is not None:
+            self._AppKit.NSWorkspace.sharedWorkspace().notificationCenter().removeObserver_(
+                self._space_observer)
+            self._space_observer = None
+        for center, token in self._observers:
+            center.removeObserver_(token)
+        self._observers = []
         self._panel.orderOut_(None)
         self._panel.close()
 
@@ -419,7 +474,8 @@ class NotchIsland:
             # bei kleinen Abweichungen als Rand sichtbar) und Fenster aus.
             if hidden and self._shown_key == ("hidden", False):
                 self._island.setAlphaValue_(0.0)
-                self._panel.orderOut_(None)
+                if not self._stay_ordered:
+                    self._panel.orderOut_(None)
 
         self._pulse(state.kind == "recording")
         self._wave(state.kind == "processing")
@@ -427,7 +483,8 @@ class NotchIsland:
             change()
             if hidden:
                 self._island.setAlphaValue_(0.0)
-                self._panel.orderOut_(None)
+                if not self._stay_ordered:
+                    self._panel.orderOut_(None)
             return
 
         timing = (self._CAMediaTimingFunction.functionWithControlPoints____(0.34, 1.4, 0.64, 1.0)
