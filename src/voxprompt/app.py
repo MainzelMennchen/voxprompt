@@ -27,7 +27,7 @@ from pathlib import Path
 
 import rumps
 
-from voxprompt import __version__, audio, context, datalog, dictlog, i18n, login_item, models, modes, notch, output, transcribe, updates
+from voxprompt import __version__, applog, audio, context, datalog, dictlog, i18n, login_item, models, modes, notch, output, transcribe, updates
 from voxprompt.audio import Recorder
 from voxprompt.hotkeys import HotkeyListener
 from voxprompt.llm import LLMError, create_llm
@@ -55,6 +55,11 @@ DEFAULT_LANGUAGE = "de"
 # den Event-Tap deaktiviert, Tastendruck von einer anderen App geschluckt), liefe die
 # Aufnahme sonst unbegrenzt weiter — rotes Icon, nichts wird verarbeitet.
 DEFAULT_MAX_RECORDING_SECONDS = 120.0
+# Notch-Anzeige: nach einem Fehler neu aufbauen statt für immer abschalten (z. B. ein
+# Aussetzer beim Aufwachen). Pause zwischen den Versuchen; erst nach so vielen Fehlern
+# in Folge (ohne gelungene Anzeige dazwischen) bleibt sie bis zum Neustart aus.
+ISLAND_RETRY_S = 5.0
+ISLAND_MAX_FAILURES = 5
 
 # Menü-Beschriftung + Reihenfolge der Sprachen.
 LANGUAGE_LABELS: dict[str, str] = {"de": "DE", "en": "EN"}
@@ -192,6 +197,8 @@ class VoxPromptApp(rumps.App):
         self._island: "notch.NotchIsland | None | bool" = (
             None if output_cfg.get("notch", True) else False
         )
+        self._island_failures = 0
+        self._island_retry_at = 0.0
 
         # Nachbearbeitung: LLM-Backend (endpoint|inprocess) + aktiver Modus.
         self._llm = create_llm(config)
@@ -1009,7 +1016,8 @@ class VoxPromptApp(rumps.App):
             # 3. Halluzinations-Guard: leeres/unsicheres Transkript verwerfen.
             if not raw or transcribe.looks_like_hallucination(raw):
                 rec["status"] = "hallucination"
-                print(f"[voxprompt] verworfen (Halluzination/leer): {raw!r}", flush=True)
+                print(f"[voxprompt] verworfen (Halluzination/leer): {applog.text_for_log(raw)}",
+                      flush=True)
                 self._notify(self._t("discarded.title"), self._t("discarded.msg"))
                 self._island_note("island.discarded")
                 return
@@ -1102,7 +1110,8 @@ class VoxPromptApp(rumps.App):
         kind: "done" (Haken an der Notch) oder "raw" (Rohtext, LLM ausgefallen).
         """
         output.to_clipboard(text)
-        print(f"[voxprompt] Ergebnis ({mode.value}) in Zwischenablage: {text}", flush=True)
+        print(f"[voxprompt] Ergebnis ({mode.value}) in Zwischenablage: {applog.text_for_log(text)}",
+              flush=True)
         self._island_model.result(
             kind, time.monotonic(),
             self._t("island.raw_ready" if kind == "raw" else "island.ready"), "⌘V",
@@ -1132,11 +1141,12 @@ class VoxPromptApp(rumps.App):
         if self._island is False:
             return
         if self._island is None:
+            if time.monotonic() < self._island_retry_at:
+                return
             try:
                 self._island = notch.NotchIsland(self._icons)
             except Exception as exc:  # Anzeige ist Zugabe: nie die App mitreißen
-                print(f"[voxprompt] Notch-Anzeige nicht verfügbar: {exc}", flush=True)
-                self._island = False
+                self._island_failed("nicht verfügbar", exc)
                 return
         phase = self._processing_phase
         state = self._island_model.state(
@@ -1149,8 +1159,27 @@ class VoxPromptApp(rumps.App):
         try:
             self._island.render(state)
         except Exception as exc:
-            print(f"[voxprompt] Notch-Anzeige abgeschaltet: {exc}", flush=True)
+            self._island_failed("Fehler beim Zeichnen", exc)
+            return
+        self._island_failures = 0
+
+    def _island_failed(self, what: str, exc: Exception) -> None:
+        """Notch-Fehler: altes Fenster weg, nach einer Pause neu aufbauen; bei Dauerfehler aus."""
+        import traceback
+
+        old, self._island = self._island, None
+        if old not in (None, False):
+            with contextlib.suppress(Exception):
+                old.close()
+        self._island_failures += 1
+        print(f"[voxprompt] Notch-Anzeige {what} ({self._island_failures}/{ISLAND_MAX_FAILURES}): "
+              f"{exc!r}", flush=True)
+        traceback.print_exception(exc)
+        if self._island_failures >= ISLAND_MAX_FAILURES:
+            print("[voxprompt] Notch-Anzeige bis zum Neustart abgeschaltet", flush=True)
             self._island = False
+        else:
+            self._island_retry_at = time.monotonic() + ISLAND_RETRY_S
 
     # --- Update-Hinweis (Option 1: melden, kein Self-Update) ---
 
@@ -1287,6 +1316,8 @@ class VoxPromptApp(rumps.App):
 
 def main() -> None:
     """Konsolen-/Skript-Einstiegspunkt (`uv run voxprompt`)."""
+    if applog.in_bundle():
+        applog.setup()  # gebaute App: Meldungen nach ~/Library/Logs/voxprompt.log
     VoxPromptApp().run()
 
 

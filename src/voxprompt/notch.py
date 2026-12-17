@@ -286,6 +286,11 @@ class NotchIsland:
 
     # --- Platzierung ---
 
+    def close(self) -> None:
+        """Fenster endgültig schließen (vor einem Neuaufbau nach einem Fehler)."""
+        self._panel.orderOut_(None)
+        self._panel.close()
+
     def _target_screen(self):  # noqa: ANN202
         """Bildschirm mit dem Mauszeiger (dort schaut man meist hin)."""
         AppKit = self._AppKit

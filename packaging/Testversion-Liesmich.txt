@@ -1,0 +1,54 @@
+voxprompt – Testversion mit Datensammlung
+==========================================
+
+Installieren
+------------
+1. voxprompt.app in den Programme-Ordner ziehen.
+2. Die App ist nicht von Apple beglaubigt. Beim ersten Öffnen blockiert macOS sie.
+   Dann: Systemeinstellungen → Datenschutz & Sicherheit → ganz unten bei
+   „voxprompt“ auf „Dennoch öffnen“ klicken und bestätigen.
+3. Beim ersten Start lädt die App ihre Sprachmodelle (zusammen gut 11 GB).
+   Das dauert je nach Leitung eine Weile; die App zeigt den Fortschritt an.
+4. Berechtigungen erteilen, wenn macOS fragt (Datenschutz & Sicherheit):
+   Mikrofon, Eingabeüberwachung, Bedienungshilfen (für das automatische Einfügen).
+
+Voraussetzung: Mac mit Apple-Chip (M1 oder neuer), macOS 13 oder neuer,
+mindestens 16 GB Arbeitsspeicher empfohlen, etwa 15 GB freier Platz.
+
+Bedienen
+--------
+- Rechte Wahltaste (⌥) gedrückt halten und sprechen, loslassen: Text wird eingefügt.
+- ⌃⌥D / ⌃⌥E: Sprache Deutsch / Englisch.
+- ⌃⌥K: Das letzte Diktat im anderen Modus wiederholen (bereinigter Text ↔ Prompt),
+  wenn die App den Modus falsch gewählt hat.
+- ⌃⌥F: Das letzte Ergebnis als schlecht markieren.
+
+WICHTIG: Diese Version speichert deine Diktate
+----------------------------------------------
+Diese Testversion legt jedes Diktat auf deinem Mac ab, damit die Modelle damit
+verbessert werden können:
+
+- ~/voxprompt_data/dictations.jsonl: erkannter Text, bereinigtes Ergebnis,
+  Name der App, in die diktiert wurde, Zeiten, deine Korrekturen und Markierungen
+- ~/voxprompt_data/audio/: die Aufnahmen als WAV-Dateien
+
+Es wird nichts automatisch verschickt. Die Daten bleiben auf deinem Mac, bis du
+sie selbst weitergibst. Bitte diktiere nichts, was du nicht teilen möchtest, oder
+lösche einzelne Einträge vor dem Weitergeben.
+
+Weitergeben: den Ordner „voxprompt_data“ in deinem Benutzerordner zippen
+(Rechtsklick → „voxprompt_data“ komprimieren) und die ZIP-Datei schicken.
+
+Abschalten: Datei ~/Library/Application Support/voxprompt/config.toml anlegen mit
+    [logging]
+    dictation_log = ""
+    save_audio = false
+und die App neu starten.
+
+Wenn etwas nicht geht
+---------------------
+Die App schreibt ihre Meldungen (ohne diktierten Text) nach
+~/Library/Logs/voxprompt.log. Bei Problemen diese Datei mitschicken.
+Reagiert der Hotkey nach einem Update nicht mehr: in Datenschutz & Sicherheit bei
+Bedienungshilfen und Eingabeüberwachung den Eintrag „voxprompt“ mit „–“ entfernen,
+die App neu starten und die Berechtigung neu erteilen.

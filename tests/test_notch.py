@@ -237,15 +237,58 @@ def test_abschaltbar_per_config(vox, _keine_notch_fenster) -> None:
 
 
 def test_fehler_in_der_anzeige_reisst_app_nicht_mit(vox, monkeypatch) -> None:
+    """Dauerhaft kaputt: nach ISLAND_MAX_FAILURES Versuchen bis zum Neustart aus."""
     v = vox()
+    monkeypatch.setattr(app_mod, "ISLAND_RETRY_S", 0.0)
+    versuche = []
 
     def kaputt(_icons):
+        versuche.append(1)
+        raise RuntimeError("kein Bildschirm")
+
+    monkeypatch.setattr(notch, "NotchIsland", kaputt)
+    for _ in range(app_mod.ISLAND_MAX_FAILURES + 3):
+        v._refresh_ui(None)
+    assert v._island is False
+    assert len(versuche) == app_mod.ISLAND_MAX_FAILURES
+
+
+def test_nach_fehler_pause_vor_dem_naechsten_versuch(vox, monkeypatch) -> None:
+    v = vox()
+    versuche = []
+
+    def kaputt(_icons):
+        versuche.append(1)
         raise RuntimeError("kein Bildschirm")
 
     monkeypatch.setattr(notch, "NotchIsland", kaputt)
     v._refresh_ui(None)
+    v._refresh_ui(None)  # innerhalb der Pause: kein neuer Versuch
+    assert v._island is None
+    assert len(versuche) == 1
+
+
+def test_einmaliger_fehler_beim_zeichnen_baut_anzeige_neu_auf(vox, monkeypatch,
+                                                            _keine_notch_fenster) -> None:
+    """Ein Aussetzer (z. B. beim Aufwachen) schaltet die Anzeige nicht mehr für immer ab."""
+    v = vox()
+    monkeypatch.setattr(app_mod, "ISLAND_RETRY_S", 0.0)
     v._refresh_ui(None)
-    assert v._island is False
+    erste = _keine_notch_fenster.instances[-1]
+    geschlossen = []
+    erste.close = lambda: geschlossen.append(1)
+
+    def einmal_kaputt(_state):
+        raise RuntimeError("Bildschirm weg")
+
+    erste.render = einmal_kaputt
+    v._refresh_ui(None)
+    assert v._island is None and geschlossen == [1]
+    assert v._island_failures == 1
+    v._refresh_ui(None)  # neues Fenster, zeichnet wieder
+    zweite = _keine_notch_fenster.instances[-1]
+    assert zweite is not erste and v._island is zweite
+    assert zweite.states and v._island_failures == 0
 
 
 # --- Echte AppKit-Anzeige (kurzer Durchlauf, prüft vor allem die PyObjC-Aufrufe) ---
@@ -277,5 +320,7 @@ def test_echte_anzeige_rendert_alle_zustaende(monkeypatch) -> None:
         assert not any(d.layer().animationForKey_("welle") for d in island._dots.subviews())
         assert not island._panel.canBecomeKeyWindow()  # nimmt nie den Fokus
         assert island._panel.ignoresMouseEvents()
+        island.close()  # Neuaufbau nach Fehler: Fenster weg
+        assert not island._panel.isVisible()
     finally:
         island._panel.orderOut_(None)
