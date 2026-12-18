@@ -38,8 +38,12 @@ manage_server = false
 [laya]
 # Eigener Laya-Klassifikator (entscheidet Bereinigt oder Prompt). "org/name/unterordner":
 # nur die MLX-Fassung aus dem Repo laden (~0,7 GB). Fehlt Laya, wird nur bereinigt.
-model_repo = "MainzelMennchen/LayaVoxprompt/mlx@1a091c1f52eace3ceb24b92735c6ce737d2c7f19"
+# Laya v2 (2026-12-18): entscheidet aus dem Text, die App ist nur Entscheidungshilfe.
+# Zurück auf v1: @1a091c1f52eace3ceb24b92735c6ce737d2c7f19 und app_weight = 1.0 (v1 kennt "unbekannt" nicht).
+model_repo = "MainzelMennchen/LayaVoxprompt/mlx@f8846a19a61ae6165a48957804e166f0e26f319f"
 threshold = 0.5
+# Anteil der erkannten App an der Entscheidung: Laya rechnet mit und ohne App und mischt beides.
+app_weight = 0.5
 device = "cpu"
 
 [hotkeys]
