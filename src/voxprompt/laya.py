@@ -245,3 +245,25 @@ class Laya:
         m = max(z)
         e = [pow(2.718281828459045, x - m) for x in z]
         return e[1] / sum(e)
+
+
+# App-Name, mit dem Laya v2 „ohne App“ trainiert ist (voxprompt-laya-data, scripts/build_v2.py).
+UNKNOWN_APP = "unbekannt"
+
+
+def blend(p_app: float, p_text: float, app_weight: float) -> float:
+    """Mischt Laya mit App und Laya ohne App: app_weight = Anteil der App an der Entscheidung.
+
+    Gemischt wird in Logits (Log-Odds), nicht in Wahrscheinlichkeiten: Ist Laya ohne App sicher
+    (p_text nahe 0 oder 1), kann die App die Entscheidung nur kippen, wenn sie selbst ebenso
+    sicher ist und ihr Anteil groß genug. 1.0 = nur mit App (bisheriges Verhalten), 0.0 = nur Text.
+    """
+    import math
+
+    w = min(1.0, max(0.0, app_weight))
+
+    def logit(p: float) -> float:
+        p = min(1 - 1e-6, max(1e-6, p))
+        return math.log(p / (1 - p))
+
+    return 1 / (1 + math.exp(-(w * logit(p_app) + (1 - w) * logit(p_text))))

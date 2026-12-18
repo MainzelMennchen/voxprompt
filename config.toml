@@ -122,10 +122,15 @@ unload_after_minutes = 10
 [laya]
 # Eigener Laya-Klassifikator (voxprompt-laya-data), nach MLX exportiert mit
 # scripts/convert_mlx.py. Fehlt das Verzeichnis, wird jedes Diktat nur bereinigt.
-model_dir = "/Users/erik/dev/voxprompt-laya-data/models/voxprompt_laya_mlx"
-# Ab dieser Wahrscheinlichkeit gilt ein Diktat als Prompt. 0.5 = wie im Test
-# (95 % richtig; 4 von 181 Nicht-Prompts fälschlich als Prompt). Höher = vorsichtiger.
+# 2026-12-18: Laya v2 (DeepSeek-Daten, auch ohne App trainiert). Zurück auf v1: ".../voxprompt_laya_mlx"
+# und app_weight = 1.0 (v1 kennt die App "unbekannt" nicht).
+model_dir = "/Users/erik/dev/voxprompt-laya-data/models/voxprompt_laya_v2_mlx"
+# Ab dieser Wahrscheinlichkeit gilt ein Diktat als Prompt. 0.5 = wie im Test. Höher = vorsichtiger.
 threshold = 0.5
+# Anteil der erkannten App an der Entscheidung (0..1). Laya rechnet einmal mit und einmal ohne App
+# und mischt beides. 1.0 = nur mit App, 0.0 = nur der Text. Gemessen (voxprompt-laya-data/eval_v2):
+# 0.5 war auf den echten Diktaten am besten und kostet auf den synthetischen Tests nichts.
+app_weight = 0.5
 # "cpu" (Standard, exakt wie das Original, ~60 ms) oder "gpu" (schneller, aber auf
 # dem M5 rechnet die GPU fp32 ungenauer -> Abweichungen bis 0,04 in der Wahrscheinlichkeit).
 device = "cpu"

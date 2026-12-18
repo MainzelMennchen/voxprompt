@@ -182,3 +182,39 @@ def test_immer_auto_ohne_modusauswahl(monkeypatch) -> None:
     # lang_de + Korrektur (⌃⌥K) + Markierung (⌃⌥F) + ⌘V (Notch-Anzeige, nur
     # beobachtet); mode_raw wird ignoriert
     assert len(vox._listener._hotkeys) == 4
+
+
+def test_blend_app_anteil() -> None:
+    """App-Anteil 1 = nur mit App, 0 = nur Text; dazwischen in Log-Odds gemischt."""
+    from voxprompt.laya import blend
+
+    assert abs(blend(0.99, 0.01, 1.0) - 0.99) < 1e-9
+    assert abs(blend(0.99, 0.01, 0.0) - 0.01) < 1e-9
+    assert abs(blend(0.9, 0.1, 0.5) - 0.5) < 1e-9          # gleich sicher, gleich gewichtet
+    assert blend(0.99, 0.02, 0.3) < 0.5                     # Text sicher, App mit 30 %: Text gewinnt
+    assert blend(0.99, 0.5, 0.3) > 0.5                      # Text offen: die App gibt den Ausschlag
+
+
+class _FakeLayaJeApp:
+    def __init__(self, by_app: dict) -> None:
+        self.by_app, self.calls = by_app, []
+
+    def p_prompt(self, app, language, dictation):
+        self.calls.append(app)
+        return self.by_app[app]
+
+
+def test_auto_mit_app_anteil_rechnet_zweimal(vox, monkeypatch, tmp_path) -> None:
+    """App-Anteil unter 1: Laya rechnet mit App und mit „unbekannt“, das Protokoll zeigt beides."""
+    vox._laya = _FakeLayaJeApp({"Cursor": 0.99, "unbekannt": 0.02})
+    vox._laya_app_weight = 0.3
+    seen = _run_auto(vox, monkeypatch, tmp_path, context.FrontApp("Cursor", "com.todesktop.230313mzl4w4u92"))
+    assert seen["mode"] is Mode.CLEANUP
+    assert vox._laya.calls == ["Cursor", "unbekannt"]
+
+
+def test_auto_app_anteil_1_rechnet_einmal(vox, monkeypatch, tmp_path) -> None:
+    vox._laya = _FakeLayaJeApp({"Cursor": 0.99, "unbekannt": 0.02})
+    vox._laya_app_weight = 1.0
+    seen = _run_auto(vox, monkeypatch, tmp_path, context.FrontApp("Cursor", "com.todesktop.230313mzl4w4u92"))
+    assert seen["mode"] is Mode.PROMPT and vox._laya.calls == ["Cursor"]

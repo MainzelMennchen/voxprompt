@@ -311,6 +311,9 @@ class VoxPromptApp(rumps.App):
         self._laya_dir = os.path.expanduser(laya_cfg.get("model_dir", ""))
         self._laya_repo = "" if self._laya_dir else laya_cfg.get("model_repo", "")
         self._laya_threshold = float(laya_cfg.get("threshold", 0.5))
+        # Anteil der erkannten App an der Entscheidung (0..1). Unter 1 rechnet Laya ein zweites
+        # Mal ohne App (Laya v2 kennt dafür den App-Namen "unbekannt") und mischt beides.
+        self._laya_app_weight = float(laya_cfg.get("app_weight", 1.0))
         self._laya_device = laya_cfg.get("device", "cpu")
         self._laya = None
         self._laya_error: str | None = None
@@ -666,6 +669,7 @@ class VoxPromptApp(rumps.App):
             "target": asdict(target),
             "language": lang,
             "threshold": self._laya_threshold,
+            "app_weight": self._laya_app_weight,
             "model": os.path.basename(self._laya_dir.rstrip("/")) or self._laya_repo or None,
             "p_prompt": None,
             "decision": Mode.CLEANUP.value,
@@ -674,11 +678,20 @@ class VoxPromptApp(rumps.App):
         if laya is None:
             info["error"] = self._laya_error or "Laya noch nicht heruntergeladen"
             return Mode.CLEANUP, "Laya nicht verfügbar", info
-        p = laya.p_prompt(target.category, lang, text)
+        p_app = laya.p_prompt(target.category, lang, text)
+        p = p_app
+        if self._laya_app_weight < 1.0:
+            from voxprompt.laya import UNKNOWN_APP, blend
+
+            p_text = laya.p_prompt(UNKNOWN_APP, lang, text)
+            p = blend(p_app, p_text, self._laya_app_weight)
+            info.update(p_app=round(p_app, 4), p_text=round(p_text, 4))
         mode = Mode.PROMPT if p >= self._laya_threshold else Mode.CLEANUP
         info.update(p_prompt=round(p, 4), decision=mode.value)
         front = f"{app.name} ({app.bundle_id})" if app else "?"
         reason = f"p_prompt={p:.3f}, app={target.category!r} [{front}], sprache={lang}"
+        if "p_text" in info:
+            reason += f" (mit App {p_app:.3f}, ohne App {info['p_text']:.3f}, App-Anteil {self._laya_app_weight:.0%})"
         return mode, reason, info
 
     # --- Korrektur & Markierung (Daten für Laya v2 / E4B v2) ---
