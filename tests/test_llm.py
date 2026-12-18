@@ -234,3 +234,55 @@ def test_inprocess_laedt_aus_dem_cache_statt_online(monkeypatch, tmp_path) -> No
     llm = llm_mod.InProcessLLM("org/fehlt")
     with pytest.raises(llm_mod.LLMError):
         llm.complete("system", "text")
+
+
+def test_adapter_dir_nur_mit_adapter_config(tmp_path) -> None:
+    from voxprompt import llm as llm_mod
+
+    assert llm_mod.adapter_dir(str(tmp_path)) is None
+    (tmp_path / "adapter").mkdir()
+    assert llm_mod.adapter_dir(str(tmp_path)) is None          # leerer Ordner zählt nicht
+    (tmp_path / "adapter" / "adapter_config.json").write_text("{}")
+    assert llm_mod.adapter_dir(str(tmp_path)) == str(tmp_path / "adapter")
+
+
+def test_load_model_mit_und_ohne_adapter(monkeypatch, tmp_path) -> None:
+    """Liegt ein Adapter im Modellordner, wird er mitgeladen und geprüft; sonst normal geladen."""
+    import mlx_lm
+
+    from voxprompt import llm as llm_mod
+
+    calls: list[tuple] = []
+    monkeypatch.setattr(mlx_lm, "load", lambda path, **kw: (calls.append((path, kw)), ("M", "T"))[1])
+    checked: list[str] = []
+    monkeypatch.setattr(llm_mod, "_check_adapter_applied", lambda model, adapter: checked.append(adapter))
+
+    assert llm_mod._load_model(str(tmp_path)) == ("M", "T")
+    assert calls == [(str(tmp_path), {})] and checked == []
+
+    (tmp_path / "adapter").mkdir()
+    (tmp_path / "adapter" / "adapter_config.json").write_text("{}")
+    llm_mod._load_model(str(tmp_path))
+    assert calls[-1] == (str(tmp_path), {"adapter_path": str(tmp_path / "adapter")})
+    assert checked == [str(tmp_path / "adapter")]
+
+
+def test_adapter_pruefung_erkennt_fremde_gewichte(tmp_path) -> None:
+    """Passen die Adaptergewichte nicht zum Modell, Fehler statt still ohne Adapter weiter."""
+    import mlx.core as mx
+    import mlx.nn as nn
+    import pytest
+
+    from voxprompt import llm as llm_mod
+
+    class Tiny(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.proj = nn.Linear(4, 4)
+
+    model = Tiny()
+    mx.save_safetensors(str(tmp_path / "adapters.safetensors"), {"proj.weight": mx.zeros((4, 4))})
+    llm_mod._check_adapter_applied(model, str(tmp_path))         # passt
+    mx.save_safetensors(str(tmp_path / "adapters.safetensors"), {"other.lora_a": mx.zeros((4, 4))})
+    with pytest.raises(RuntimeError, match="passt nicht"):
+        llm_mod._check_adapter_applied(model, str(tmp_path))

@@ -7,13 +7,13 @@ Installieren
 2. Die App ist nicht von Apple beglaubigt. Beim ersten Öffnen blockiert macOS sie.
    Dann: Systemeinstellungen → Datenschutz & Sicherheit → ganz unten bei
    „voxprompt“ auf „Dennoch öffnen“ klicken und bestätigen.
-3. Beim ersten Start lädt die App ihre Sprachmodelle (zusammen gut 11 GB).
+3. Beim ersten Start lädt die App ihre Sprachmodelle (zusammen knapp 8 GB).
    Das dauert je nach Leitung eine Weile; die App zeigt den Fortschritt an.
 4. Berechtigungen erteilen, wenn macOS fragt (Datenschutz & Sicherheit):
    Mikrofon, Eingabeüberwachung, Bedienungshilfen (für das automatische Einfügen).
 
 Voraussetzung: Mac mit Apple-Chip (M1 oder neuer), macOS 13 oder neuer,
-mindestens 16 GB Arbeitsspeicher empfohlen, etwa 15 GB freier Platz.
+mindestens 16 GB Arbeitsspeicher empfohlen, etwa 10 GB freier Platz.
 
 Bedienen
 --------

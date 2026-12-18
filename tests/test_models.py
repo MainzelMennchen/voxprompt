@@ -102,7 +102,7 @@ def test_required_models_laya_aus_dem_hub_nur_ohne_lokalen_ordner() -> None:
 
 
 def test_bundle_config_laedt_e4b_und_laya() -> None:
-    """Die Verteil-Config zeigt auf E4B v3 und Laya, alle Modelle an einen Commit gebunden."""
+    """Die Verteil-Config zeigt auf E4B v3 (4 Bit) und Laya, alle Modelle an einen Commit gebunden."""
     import tomllib
     from pathlib import Path
 
@@ -110,7 +110,7 @@ def test_bundle_config_laedt_e4b_und_laya() -> None:
     req = models.required_models(cfg)
     assert {k: models.split_repo(v) for k, v in req.items()} == {
         "Spracherkennung": ("mlx-community/whisper-large-v3-mlx", ""),
-        "Sprachmodell": ("MainzelMennchen/voxprompt-e4b", ""),
+        "Sprachmodell": ("MainzelMennchen/voxprompt-e4b", "4bit"),
         "Entscheidungsmodell": ("MainzelMennchen/LayaVoxprompt", "mlx"),
     }
     for spec in req.values():  # fester Modellstand je App-Version

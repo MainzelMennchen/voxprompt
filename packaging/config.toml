@@ -13,12 +13,16 @@ primary_language = "de"
 [llm]
 # Bundle: Modelle direkt im Prozess laden, ohne Server.
 llm_backend = "inprocess"
-# Beide Modi laufen auf dem eigenen Gemma-4-E4B-Finetune v3 (MLX, 8 Bit, ~8 GB),
-# gleiches Modell für Bereinigen und Prompt -> kein Modellwechsel zwischen den Modi.
+# Beide Modi laufen auf dem eigenen Gemma-4-E4B-Finetune v3 in 4 Bit (MLX, ~4 GB): direkt auf
+# einem 4-bit-Grundmodell trainiert, der Adapter liegt getrennt in 4bit/adapter und wird
+# automatisch mitgeladen (llm.py). Gleiches Modell für Bereinigen und Prompt -> kein
+# Modellwechsel zwischen den Modi. Alle drei Zeilen gleich lassen: zwei Fassungen desselben
+# Repos gleichzeitig verdrängen sich gegenseitig (models.py löscht ältere Fassungen).
+# Zurück auf 8 Bit (~8 GB, gleiche Qualität): "MainzelMennchen/voxprompt-e4b@f3105c7fa6320b4306ed50973056b80a7033cca2".
 # Wie in der Dev-config: greedy (keine prompt_temperature), es gilt max_tokens unten.
-llm_model = "MainzelMennchen/voxprompt-e4b@f3105c7fa6320b4306ed50973056b80a7033cca2"
-cleanup_model = "MainzelMennchen/voxprompt-e4b@f3105c7fa6320b4306ed50973056b80a7033cca2"
-prompt_model = "MainzelMennchen/voxprompt-e4b@f3105c7fa6320b4306ed50973056b80a7033cca2"
+llm_model = "MainzelMennchen/voxprompt-e4b/4bit@9c0b79ed6c17839bf26e6264ef3b9663c4a8eda5"
+cleanup_model = "MainzelMennchen/voxprompt-e4b/4bit@9c0b79ed6c17839bf26e6264ef3b9663c4a8eda5"
+prompt_model = "MainzelMennchen/voxprompt-e4b/4bit@9c0b79ed6c17839bf26e6264ef3b9663c4a8eda5"
 # Die Trainings-Prompts von v2.4/v2.5/v3, byte-genau (src/voxprompt/prompts/e4b_*).
 system_prompts = "e4b-v24"
 # Trainiert mit dem Standard-Chat-Template, daher kein enable_thinking=false.

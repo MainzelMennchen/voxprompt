@@ -13,6 +13,7 @@ das gemeinsame `LLMBackend`-Protokoll und merkt nichts vom konkreten Backend.
 from __future__ import annotations
 
 import gc
+import os
 import re
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -238,6 +239,48 @@ def _cached_path(model_id: str) -> str:
     return models.local_path(model_id)
 
 
+# Unterordner eines Modellordners mit einem getrennt gespeicherten LoRA-Adapter (adapter_config.json
+# + adapters.safetensors). Das 4-bit-E4B ist so gebaut: Grundmodell + Adapter. Einschmelzen würde
+# beim erneuten Runden auf 4 Bit die Wirkung des Adapters zerstören.
+ADAPTER_SUBDIR = "adapter"
+
+
+def adapter_dir(model_dir: str) -> str | None:
+    """Ordner des mitgelieferten Adapters, falls das Modell einen hat, sonst None."""
+    path = os.path.join(model_dir, ADAPTER_SUBDIR)
+    return path if os.path.isfile(os.path.join(path, "adapter_config.json")) else None
+
+
+def _check_adapter_applied(model, adapter: str) -> None:
+    """Prüft, dass jedes Gewicht des Adapters im Modell angekommen ist.
+
+    mlx_lm lädt Adaptergewichte mit strict=False: passen die Namen nicht (z. B. nach einem
+    mlx-lm-Update), liefe sonst still das untrainierte Grundmodell, das beim E4B seinen
+    Denkprozess ausgibt statt zu antworten. Dann lieber ein klarer Fehler.
+    """
+    import mlx.core as mx
+    from mlx.utils import tree_flatten
+
+    adapter_keys = set(mx.load(os.path.join(adapter, "adapters.safetensors")).keys())
+    model_keys = {k for k, _ in tree_flatten(model.parameters())}
+    missing = sorted(adapter_keys - model_keys)
+    if not adapter_keys or missing:
+        raise RuntimeError(f"Adapter {adapter} passt nicht zum Modell "
+                           f"({len(missing)} von {len(adapter_keys)} Gewichten fehlen, z. B. {missing[:2]})")
+
+
+def _load_model(path: str):
+    """mlx_lm.load für einen lokalen Modellordner, mit Adapter, wenn einer darin liegt."""
+    from mlx_lm import load  # Import hier, damit der App-Start nicht wartet
+
+    adapter = adapter_dir(path)
+    if adapter is None:
+        return load(path)
+    model, tokenizer = load(path, adapter_path=adapter)
+    _check_adapter_applied(model, adapter)
+    return model, tokenizer
+
+
 class InProcessLLM:
     """LLM-Backend ohne Server: lädt Modelle über mlx_lm direkt in den Prozess.
 
@@ -286,9 +329,7 @@ class InProcessLLM:
                 flush=True,
             )
             self._unload()
-        from mlx_lm import load  # Import hier, damit der App-Start nicht wartet
-
-        self._model, self._tokenizer = load(_cached_path(model_id))
+        self._model, self._tokenizer = _load_model(_cached_path(model_id))
         self._loaded_id = model_id
 
     def _unload(self) -> None:

@@ -31,6 +31,8 @@ llm_model = "unsloth/Qwen3.8-27B-GGUF"
 # 2026-12-06: E4B v2.4 (Antwortform nur, wenn diktiert; system_prompts = "e4b-v24").
 # 2026-12-06: E4B v2.5 (kurze Diktate als ein Absatz; gleiche System-Prompts wie v2.4, also "e4b-v24").
 # 2026-12-16: E4B v3 (DeepSeek-Zusatzdaten; gleiche System-Prompts wie v2.4/v2.5, also "e4b-v24").
+# 2026-12-18: E4B v3 in 4 Bit (direkt auf 4-bit-Grundmodell trainiert; der Adapter liegt getrennt in
+# models/e4b-v3-q4/adapter und wird automatisch mitgeladen). Zurück auf 8 Bit: *_model auf ".../models/e4b-v3-8bit".
 # Zurück auf v2.5: *_model auf ".../models/e4b-v25-8bit".
 # Zurück auf v2.4: *_model auf ".../models/e4b-v24-8bit".
 # Zurück auf v2.3: *_model auf ".../models/e4b-v23-8bit", system_prompts = "e4b-v22". Zurück auf
@@ -45,7 +47,7 @@ prompt_backend = "inprocess"
 # Per-Modus Modell-Override (nur für endpoint-Backend). Wenn leer, wird das
 # globale llm_model genutzt. Modellname muss dem im LM Studio geladenen Modell
 # entsprechen (GET /v1/models).
-cleanup_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v3-8bit"
+cleanup_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v3-q4"
 # Kein cleanup_reasoning_effort: Unsloth Desktop reicht
 # chat_template_kwargs.enable_thinking=false durch (siehe disable_thinking weiter
 # unten), und bei abgeschaltetem Thinking überspringt das Qwen-Template den
@@ -59,7 +61,7 @@ cleanup_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v3-8bit"
 # NICHT "MainzelMennchen/prompt-tuner-8b". Das HF-Backup ist ein ÄLTERER Fuse und
 # verhält sich anders (Meta-Text „Optimiere den folgenden Prompt…" statt des
 # fertigen Prompts). Verglichen 2026-08-26, siehe CLAUDE.md.
-prompt_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v3-8bit"
+prompt_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v3-q4"
 # System-Prompts: "default" (prompts/cleanup*.md, prompt_builder.md), "e4b" oder
 # "e4b-v22" (die Trainings-Prompts des jeweiligen E4B-Finetunes, byte-genau; Pflicht
 # für das Modell, "e4b-v22" gehört zu e4b-v22-8bit und e4b-v23-8bit, "e4b-v24" zu e4b-v24-8bit, e4b-v25-8bit und e4b-v3-8bit). Die
