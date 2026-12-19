@@ -66,7 +66,8 @@ prompt_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v3-q4"
 # "e4b-v22" (die Trainings-Prompts des jeweiligen E4B-Finetunes, byte-genau; Pflicht
 # für das Modell, "e4b-v22" gehört zu e4b-v22-8bit und e4b-v23-8bit, "e4b-v24" zu e4b-v24-8bit, e4b-v25-8bit und e4b-v3-8bit). Die
 # Sprachwahl DE/EN bestimmt im Prompt-Modus die Sprache des erzeugten Prompts.
-system_prompts = "e4b-v24"
+# 2026-12-19: "e4b-v3c" = wie "e4b-v24", lange Prompt-Diktate mit Stil C (ganze Sätze, nichts weggekürzt).
+system_prompts = "e4b-v3c"
 # Das E4B wurde mit dem Standard-Chat-Template trainiert (Gemma 4 setzt dabei den
 # <|think|>-Marker) und antwortet trotzdem direkt. Damit die App exakt das Format aus
 # Training und Eval schickt, hier KEIN enable_thinking=false (gilt nur in-process;

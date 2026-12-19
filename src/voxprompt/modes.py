@@ -81,7 +81,17 @@ _E4B_V24_PROMPTS = {
     (Mode.PROMPT, "de"): "e4b_v24_prompt_de",
     (Mode.PROMPT, "en"): "e4b_v24_prompt_en",
 }
-_E4B_SETS = {"e4b": _E4B_PROMPTS, "e4b-v22": _E4B_V22_PROMPTS, "e4b-v24": _E4B_V24_PROMPTS}
+# Prompt-Satz "e4b-v3c" (2026-12-19, Stil C): wie "e4b-v24", aber lange Diktate (ab LONG_WORDS Wörtern)
+# bekommen im Prompt-Modus einen Systemprompt, der alles samt Vorgeschichte in ganzen Sätzen und in der
+# Reihenfolge des Diktats behält und Stichpunkte nur bei echten Aufzählungen erlaubt. Kurze Diktate bleiben
+# beim Trainings-Prompt, weil der lange Prompt bei Fragmenten Aufträge erfindet.
+_E4B_V3C_PROMPTS = _E4B_V24_PROMPTS
+_E4B_LONG = {
+    "e4b-v3c": {(Mode.PROMPT, "de"): "e4b_v3c_prompt_de", (Mode.PROMPT, "en"): "e4b_v3c_prompt_en"},
+}
+LONG_WORDS = 25
+_E4B_SETS = {"e4b": _E4B_PROMPTS, "e4b-v22": _E4B_V22_PROMPTS, "e4b-v24": _E4B_V24_PROMPTS,
+             "e4b-v3c": _E4B_V3C_PROMPTS}
 PROMPT_SETS = ("default", *_E4B_SETS)
 
 
@@ -115,7 +125,8 @@ def process(
     request_overrides: optionale per-Modus-Parameter für llm.complete()
     (temperature/max_tokens/timeout — z. B. die Trainings-Parameter des Prompt-Tuners).
     prompt_set: "default" (prompts/cleanup*.md, prompt_builder.md), "e4b",
-    "e4b-v22" oder "e4b-v24" (die Trainings-Prompts des jeweiligen Gemma-E4B-Finetunes, siehe _E4B_SETS).
+    "e4b-v22" oder "e4b-v24" (die Trainings-Prompts des jeweiligen Gemma-E4B-Finetunes, siehe _E4B_SETS),
+    "e4b-v3c" (wie "e4b-v24", lange Prompt-Diktate mit dem Stil-C-Prompt, siehe _E4B_LONG).
     """
     if mode == Mode.RAW:
         return transcript
@@ -123,6 +134,9 @@ def process(
         raise ValueError("Mode.AUTO muss vorher aufgelöst werden (Laya-Entscheidung in app.py)")
     if prompt_set in _E4B_SETS:
         table = _E4B_SETS[prompt_set]
+        long_table = _E4B_LONG.get(prompt_set)
+        if long_table and (mode, "de") in long_table and len(transcript.split()) >= LONG_WORDS:
+            table = long_table
         prompt_name = table.get((mode, language), table[(mode, "de")])
     elif mode == Mode.CLEANUP:
         prompt_name = _CLEANUP_LANGUAGE_VARIANTS.get(language, "cleanup")

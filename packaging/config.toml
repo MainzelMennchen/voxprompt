@@ -26,7 +26,9 @@ llm_model = "MainzelMennchen/voxprompt-e4b/4bit@9c0b79ed6c17839bf26e6264ef3b9663
 cleanup_model = "MainzelMennchen/voxprompt-e4b/4bit@9c0b79ed6c17839bf26e6264ef3b9663c4a8eda5"
 prompt_model = "MainzelMennchen/voxprompt-e4b/4bit@9c0b79ed6c17839bf26e6264ef3b9663c4a8eda5"
 # Die Trainings-Prompts von v2.4/v2.5/v3, byte-genau (src/voxprompt/prompts/e4b_*).
-system_prompts = "e4b-v24"
+# "e4b-v3c" (2026-12-19): wie "e4b-v24", lange Prompt-Diktate (ab 25 Wörtern) in ganzen Sätzen, nichts
+# weggekürzt, Stichpunkte nur bei echten Aufzählungen. Zurück zum alten Stil: "e4b-v24".
+system_prompts = "e4b-v3c"
 # Trainiert mit dem Standard-Chat-Template, daher kein enable_thinking=false.
 inprocess_disable_thinking = false
 prompt_timeout_seconds = 30

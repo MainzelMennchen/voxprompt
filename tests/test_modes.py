@@ -187,6 +187,24 @@ def test_e4b_v24_prompt_modus_nutzt_v24_prompts() -> None:
     assert llm.calls[2][0] == load_prompt("e4b_clean")
 
 
+def test_e4b_v3c_lange_prompt_diktate_nutzen_stil_c() -> None:
+    llm = FakeLLM("ok")
+    lang = " ".join(["wort"] * 25)
+    kurz = " ".join(["wort"] * 24)
+    process(Mode.PROMPT, lang, llm, language="de", prompt_set="e4b-v3c")
+    process(Mode.PROMPT, lang, llm, language="en", prompt_set="e4b-v3c")
+    process(Mode.PROMPT, kurz, llm, language="de", prompt_set="e4b-v3c")
+    process(Mode.CLEANUP, lang, llm, language="de", prompt_set="e4b-v3c")
+    process(Mode.PROMPT, lang, llm, language="fr", prompt_set="e4b-v3c")
+    assert llm.calls[0][0] == load_prompt("e4b_v3c_prompt_de")
+    assert "Kürze" in llm.calls[0][0] or "kürze" in llm.calls[0][0]
+    assert llm.calls[1][0] == load_prompt("e4b_v3c_prompt_en")
+    assert "Schreibe den Prompt auf Englisch." in llm.calls[1][0]
+    assert llm.calls[2][0] == load_prompt("e4b_v24_prompt_de")
+    assert llm.calls[3][0] == load_prompt("e4b_clean")
+    assert llm.calls[4][0] == load_prompt("e4b_v3c_prompt_de")
+
+
 def test_default_prompt_satz_bleibt_unveraendert() -> None:
     llm = FakeLLM("ok")
     process(Mode.CLEANUP, "x", llm, language="en")
