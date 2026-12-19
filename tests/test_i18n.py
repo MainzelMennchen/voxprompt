@@ -48,7 +48,6 @@ def vox(monkeypatch):
             "transcription": {"primary_language": language},
             "updates": {"repo": "o/r", "check_on_start": False},
         })
-        monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
         monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
         monkeypatch.setattr(app_mod.output, "to_clipboard", lambda _t: None)
         return app_mod.VoxPromptApp()
@@ -157,7 +156,6 @@ def test_feed_aus_config_hat_vorrang(vox, monkeypatch) -> None:
         "updates": {"repo": "", "feed_url": "https://voxprompt.example/latest.json",
                     "check_on_start": False},
     })
-    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
     monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
     v = app_mod.VoxPromptApp()
     assert v._update_item is not None  # Menüpunkt auch ohne Repo
@@ -169,7 +167,6 @@ def test_ohne_update_quelle_kein_menuepunkt(monkeypatch) -> None:
     monkeypatch.setattr(app_mod, "_load_config", lambda: {
         "llm": {"llm_backend": "endpoint"}, "updates": {"repo": "", "feed_url": ""},
     })
-    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
     monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
     assert app_mod.VoxPromptApp()._update_item is None
 

@@ -7,7 +7,7 @@
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black.svg)](https://www.apple.com/macos/)
 
 Local push-to-talk dictation tool for macOS. German-primary with English
-code-switching: local speech recognition (mlx-whisper) and local LLM post-processing
+code-switching: local speech recognition (NVIDIA Parakeet, via parakeet-mlx) and local LLM post-processing
 that decides by itself whether a dictation is text to clean up or a prompt for an AI.
 
 ## Start
@@ -25,14 +25,14 @@ release to stop. The icon shows the status: 🎙 ready · 🔴 recording · 💭
 Key and behavior (`hold`/`toggle`) are configurable in [config.toml](config.toml) under
 `[hotkeys]`.
 
-After releasing, the recording is transcribed (mlx-whisper, German enforced), post-processed
+After releasing, the recording is transcribed (Parakeet, detects German and English by itself), post-processed
 depending on the mode, and the result is placed **on the clipboard**; a notification says
 "Text ready". Then paste it with ⌘V (or via auto-paste, see below).
 
-> On the **first** run, voxprompt downloads the `whisper-large-v3-mlx` model (~3 GB) from
-> Hugging Face into its own model folder (see below). This takes a few minutes once. A
-> smaller/faster model can be set in [config.toml](config.toml) (`whisper_model`),
-> e.g. `mlx-community/whisper-tiny-mlx` for a quick try.
+> On the **first** run, voxprompt downloads the speech recognition model
+> `mlx-community/parakeet-tdt-0.6b-v3` (~2.5 GB) from Hugging Face into its own model folder
+> (see below). This takes a few minutes once. The model is set in [config.toml](config.toml)
+> (`[transcription] model`).
 
 ### macOS permissions (required, otherwise nothing happens)
 
@@ -188,7 +188,7 @@ if not, add the entries manually under *System Settings → Privacy & Security*
 
 Built strictly step by step, **all 8 steps done** (scaffold → audio/hotkey →
 STT+clipboard → LLM client → mode 2 → mode 3+switching → hardening → LaunchAgent).
-Recording → transcription (mlx-whisper, German) → mode post-processing via the local LLM →
+Recording → transcription (Parakeet) → mode post-processing via the local LLM →
 clipboard/auto-paste, with VAD, hallucination guard and error notifications. For the
 LLM modes the server must be running (`[llm] llm_endpoint` in [config.toml](config.toml)).
 
@@ -279,8 +279,9 @@ The VoxPrompt models (the fine-tuned Gemma 4 E4B and the Laya decision model)
 and their training data are licensed under
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): you may
 use, study and fine-tune them further, but not commercially, and derived models
-must keep the same license. Commercial licenses on request. Whisper and the base
-models keep their original licenses.
+must keep the same license. Commercial licenses on request. The base models keep their
+original licenses. Speech recognition uses [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in the MLX conversion by mlx-community.
 
 **Additional permission for app users:** using the VoxPrompt models inside the official
 VoxPrompt app, or inside a non-commercial fork of it, is allowed for any purpose, including

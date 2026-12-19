@@ -2,7 +2,7 @@
 
 Baut eine eigenständige dist/voxprompt.app. Der kritische Punkt sind die nativen
 MLX-Bibliotheken (mlx/lib/*.dylib + mlx.metallib) und weitere C-Extensions
-(numba/llvmlite/scipy/tokenizers …): diese Pakete werden bewusst komplett über
+(tokenizers, sentencepiece …): diese Pakete werden bewusst komplett über
 `packages` kopiert (verbatim, inkl. Datendateien/Dylibs), statt sie dem
 Modulgraph zu überlassen — sonst fehlen Metal-Shader oder lazy importierte Module.
 
@@ -69,10 +69,9 @@ PACKAGES = [
     # MLX-Stack. ACHTUNG: `mlx` selbst ist ein PEP-420-Namespace-Paket (kein
     # __init__.py) -> modulegraph kann es nicht auflösen. Es wird daher NICHT hier
     # gelistet, sondern in build_app.sh nach dem Build manuell ins Bundle kopiert
-    # (verbatim; @loader_path/lib bleibt portabel). mlx_lm/mlx_whisper sind regulär.
-    "mlx_lm", "mlx_whisper",
-    # von mlx_whisper beim Import geladen (nativ)
-    "numba", "llvmlite", "scipy", "numpy",
+    # (verbatim; @loader_path/lib bleibt portabel). mlx_lm/parakeet_mlx sind regulär.
+    "mlx_lm", "parakeet_mlx", "dacite",
+    "numpy",
     # LLM-Tokenizer (transformers nutzt lazy imports -> zwingend verbatim)
     "transformers", "tokenizers", "sentencepiece",
     # Modell-Download/-Laden + TLS

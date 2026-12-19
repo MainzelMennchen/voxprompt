@@ -2,7 +2,7 @@
 
 Jeder Test bekommt einen eigenen, leeren Modellordner (nie den echten unter
 ~/Library/Application Support) und einen leeren Hugging-Face-Cache. Darin liegt ein
-als installiert markiertes Whisper, damit App-Tests transkribieren können.
+als installiert markierte Spracherkennung, damit App-Tests transkribieren können.
 Die Notch-Anzeige wird durch eine Attrappe ersetzt (keine echten Fenster).
 """
 
@@ -18,9 +18,9 @@ def _eigener_modellordner(tmp_path_factory, monkeypatch):
     root = tmp_path_factory.mktemp("modelle")
     monkeypatch.setattr(models, "MODELS_DIR", str(root / "Modelle"))
     monkeypatch.setattr(models, "HF_HUB_CACHE", str(root / "hf-cache"))
-    whisper = root / "Modelle" / models.DEFAULT_WHISPER.replace("/", "--") / "test"
-    whisper.mkdir(parents=True)
-    (whisper / models._MARKER).write_text("{}")
+    asr = root / "Modelle" / models.DEFAULT_ASR.replace("/", "--") / "test"
+    asr.mkdir(parents=True)
+    (asr / models._MARKER).write_text("{}")
     return root
 
 

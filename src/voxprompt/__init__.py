@@ -1,6 +1,6 @@
 """voxprompt — lokales Push-to-Talk-Diktiertool für macOS.
 
-Push-to-Talk-Aufnahme -> mlx-whisper Transkription -> lokale LLM-Nachbearbeitung
+Push-to-Talk-Aufnahme -> Parakeet-Transkription -> lokale LLM-Nachbearbeitung
 in drei Modi (Roh / Bereinigt / Prompt-optimiert) -> Zwischenablage.
 
 Siehe CLAUDE.md für den schrittweisen Bauplan.

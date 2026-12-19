@@ -113,7 +113,6 @@ def vox(monkeypatch):
         "modes": {"default_mode": "cleanup"},
         "laya": {"model_dir": "/gibt/es/nicht"},
     })
-    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
     monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
     return app_mod.VoxPromptApp()
 
@@ -172,7 +171,6 @@ def test_immer_auto_ohne_modusauswahl(monkeypatch) -> None:
         "modes": {"default_mode": "cleanup"},
         "hotkeys": {"mode_raw": "<cmd>+<shift>+1", "lang_de": "<ctrl>+<alt>+d"},
     })
-    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
     monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
     vox = app_mod.VoxPromptApp()
     assert vox._mode is Mode.AUTO

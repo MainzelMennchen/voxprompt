@@ -1,6 +1,6 @@
 """Tests für die App-Verdrahtung der Pipeline (Hardening gegen hängende Aufnahmen).
 
-Treibt `_process` direkt mit gefälschten Stufen — ohne echtes Mikrofon, Whisper
+Treibt `_process` direkt mit gefälschten Stufen — ohne echtes Mikrofon, Spracherkennung
 oder LLM. Deckt die Punkte ab, die im Betrieb zu "Aufnahme-Icon kam, aber nichts
 passierte" bzw. zu Ressourcen-Lecks geführt haben.
 """
@@ -23,7 +23,6 @@ def vox(monkeypatch, tmp_path):
                 "cleanup_model": "test-cleanup", "prompt_model": "test-prompt"},
         "audio": {"max_recording_seconds": 5},
     })
-    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
     monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
     return app_mod.VoxPromptApp()
 
@@ -81,7 +80,6 @@ def test_prompt_overrides_nur_was_konfiguriert_ist(monkeypatch, tmp_path) -> Non
         "llm": {"llm_backend": "endpoint", "prompt_temperature": 0.2,
                 "prompt_timeout_seconds": 90},  # kein max_tokens, kein effort
     })
-    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
     monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
     vox = app_mod.VoxPromptApp()
     assert vox._mode_request_overrides[Mode.PROMPT] == {"temperature": 0.2, "timeout": 90}
@@ -240,7 +238,7 @@ def test_download_endgueltiger_fehler_ohne_wiederholung(vox, monkeypatch) -> Non
     assert vox._models_ready is False and vox._downloading is False
 
 
-# --- Eigener Modellordner: Start und fehlendes Whisper ---
+# --- Eigener Modellordner: Start und fehlende Spracherkennung ---
 
 
 def _warte(cond) -> None:
@@ -279,13 +277,13 @@ def test_start_mit_download_zeigt_dialog(vox, monkeypatch) -> None:
     assert len(alerts) == 1 and "Beim ersten Start" in alerts[0]
 
 
-def test_whisper_kommt_aus_dem_eigenen_ordner(vox, monkeypatch, tmp_path) -> None:
+def test_spracherkennung_kommt_aus_dem_eigenen_ordner(vox, monkeypatch, tmp_path) -> None:
     seen: dict = {}
     monkeypatch.setattr(app_mod.audio, "contains_speech", lambda *a, **k: True)
     monkeypatch.setattr(app_mod.output, "to_clipboard", lambda _t: None)
     monkeypatch.setattr(app_mod.modes, "process", lambda *a, **k: "ok")
 
-    def fake_transcribe(wav, model, language):
+    def fake_transcribe(wav, model):
         seen["model"] = model
         return "ein satz"
 
@@ -294,12 +292,12 @@ def test_whisper_kommt_aus_dem_eigenen_ordner(vox, monkeypatch, tmp_path) -> Non
     assert seen["model"].startswith(app_mod.models.MODELS_DIR)  # Pfad, keine Repo-ID
 
 
-def test_fehlendes_whisper_startet_nachladen(vox, monkeypatch, tmp_path) -> None:
+def test_fehlende_spracherkennung_startet_nachladen(vox, monkeypatch, tmp_path) -> None:
     import shutil
-    shutil.rmtree(app_mod.models.MODELS_DIR)  # Whisper weg (z. B. Ordner gelöscht)
+    shutil.rmtree(app_mod.models.MODELS_DIR)  # Spracherkennung weg (z. B. Ordner gelöscht)
     monkeypatch.setattr(app_mod.audio, "contains_speech", lambda *a, **k: True)
     monkeypatch.setattr(app_mod.models, "missing_models",
-                        lambda _c: [("Spracherkennung", app_mod.models.DEFAULT_WHISPER)])
+                        lambda _c: [("Spracherkennung", app_mod.models.DEFAULT_ASR)])
     started: list = []
     monkeypatch.setattr(app_mod.models, "download_models", lambda m, _cb: started.append(m))
     notes: list[str] = []
@@ -308,7 +306,7 @@ def test_fehlendes_whisper_startet_nachladen(vox, monkeypatch, tmp_path) -> None
     vox._process(_wav(tmp_path), Mode.CLEANUP, "de")
     _warte(lambda: started)
     assert notes[0] == "Modell unvollständig – nichts transkribiert"
-    assert started == [[("Spracherkennung", app_mod.models.DEFAULT_WHISPER)]]
+    assert started == [[("Spracherkennung", app_mod.models.DEFAULT_ASR)]]
 
 
 def test_ladefehler_bei_installiertem_modell_prueft_und_repariert(vox, monkeypatch, tmp_path) -> None:

@@ -19,7 +19,7 @@ Jede Datei wird gegen ihre Prüfsumme geprüft (SHA-256 bei LFS-Dateien, Git-SHA
 auch geklonte. Der Hugging-Face-Cache wird nur gelesen, nie verändert: er kann anderen
 Programmen gehören.
 
-Welche Modelle nötig sind, hängt vom Backend ab: Whisper immer; das Sprachmodell
+Welche Modelle nötig sind, hängt vom Backend ab: Spracherkennung immer; das Sprachmodell
 nur im "inprocess"-Backend (im "endpoint"-Betrieb lädt es der Server selbst).
 """
 
@@ -27,9 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import functools
 import hashlib
-import importlib
 import json
 import os
 import shutil
@@ -43,7 +41,7 @@ from huggingface_hub import HfApi, hf_hub_url
 from huggingface_hub.constants import HF_HUB_CACHE
 from huggingface_hub.utils import build_hf_headers
 
-DEFAULT_WHISPER = "mlx-community/whisper-large-v3-mlx"
+DEFAULT_ASR = "mlx-community/parakeet-tdt-0.6b-v3"
 
 # Eigener Modellordner der App (in Tests ersetzbar).
 MODELS_DIR = os.path.expanduser("~/Library/Application Support/voxprompt/Modelle")
@@ -62,7 +60,7 @@ ProgressCb = Callable[[str, int, int], None]
 def required_models(config: dict) -> dict[str, str]:
     """Liefert {Anzeigename: HF-Repo} der für das aktuelle Setup nötigen Modelle.
 
-    Whisper immer. Sprachmodelle nur, soweit sie in-process über MLX laufen — die
+    Spracherkennung (Parakeet) immer. Sprachmodelle nur, soweit sie in-process über MLX laufen — die
     muss die App lokal vorhalten. Was über HTTP an einen Server geht (Unsloth
     Desktop, LM Studio), lädt dieser Server selbst und zählt hier nicht.
 
@@ -72,7 +70,7 @@ def required_models(config: dict) -> dict[str, str]:
     """
     transcription = config.get("transcription", {})
     llm = config.get("llm", {})
-    models = {"Spracherkennung": transcription.get("whisper_model", DEFAULT_WHISPER)}
+    models = {"Spracherkennung": transcription.get("model", DEFAULT_ASR)}
     default_backend = llm.get("llm_backend", "endpoint")
     entries = (
         ("Sprachmodell", llm.get("llm_model"), default_backend),
@@ -172,7 +170,7 @@ def _looks_complete(model_dir: str) -> bool:
     """Ein Modellordner gilt als vollständig mit config.json und allen Gewichten.
 
     Bei aufgeteilten Gewichten (model.safetensors.index.json) müssen alle Teile da sein,
-    sonst reicht eine *.safetensors- oder *.npz-Datei (Whisper). Ein Ordner mit nur
+    sonst reicht eine *.safetensors- oder *.npz-Datei (Parakeet, Laya). Ein Ordner mit nur
     README oder LICENSE (geänderte Modellkarte) zählt nicht.
     """
     import json
@@ -755,21 +753,3 @@ def download_models(models: list[tuple[str, str]], on_progress: ProgressCb) -> N
     """Installiert mehrere Modelle nacheinander."""
     for name, spec in models:
         download_model(name, spec, on_progress)
-
-
-_session_caches_installed = False
-
-
-def install_session_caches() -> None:
-    """Hält das Whisper-Modell über mehrere transcribe-Aufrufe im Speicher.
-
-    mlx_whisper lädt das Modell sonst bei JEDEM Aufruf neu. Wir wrappen den Loader
-    einmalig mit lru_cache (lazy: lädt beim ersten Diktat, danach gecacht).
-    Das LLM hält InProcessLLM bereits selbst im Speicher.
-    """
-    global _session_caches_installed
-    if _session_caches_installed:
-        return
-    mod = importlib.import_module("mlx_whisper.transcribe")
-    mod.load_model = functools.lru_cache(maxsize=2)(mod.load_model)
-    _session_caches_installed = True

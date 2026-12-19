@@ -1,4 +1,4 @@
-"""Tests für den Halluzinations-Guard (Schritt 7)."""
+"""Tests für den Plausibilitäts-Guard der Spracherkennung."""
 
 from __future__ import annotations
 
@@ -13,18 +13,12 @@ from voxprompt.transcribe import looks_like_hallucination
         "",
         " ",
         ".",
-        "Vielen Dank.",
-        "vielen dank",
-        "Untertitel der Amara.org-Community",
-        "Tschüss!",
         "danke danke danke danke",
         "ja ja ja ja ja ja ja ja",
-        # English Hallucinations (kurze Varianten)
-        "Thank you.",
-        "thank you",
-        "subtitles",
-        "this is all",
-        "that's it",
+        "La la la la la la la la la la la la",
+        # Parakeet springt bei Genuschel gelegentlich in eine fremde Schrift
+        "Ла ла.",
+        "Привет, как дела?",
     ],
 )
 def test_geistertext_wird_erkannt(text: str) -> None:
@@ -35,8 +29,14 @@ def test_geistertext_wird_erkannt(text: str) -> None:
     "text",
     [
         "Ich muss das noch deployen und dann einen commit machen.",
-        "Vielen Dank, dass du dir die Pull Request angeschaut hast.",  # 'vielen dank' nur am Anfang, echter Satz
+        "Vielen Dank, dass du dir die Pull Request angeschaut hast.",
         "Bau mir ein Python-Skript, das Fotos nach Datum sortiert.",
+        # Kurze Chat-Antworten sind echte Diktate (Parakeet erfindet sie nicht bei Stille)
+        "Vielen Dank.",
+        "Okay.",
+        "Thank you.",
+        "Größe ändern, Übergröße prüfen.",
+        "Café résumé naïve",
     ],
 )
 def test_echter_text_bleibt(text: str) -> None:

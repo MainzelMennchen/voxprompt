@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import functools
-import sys
 import types
 
 import pytest
@@ -27,7 +25,6 @@ def _make_vox(monkeypatch, memory: dict | None = None):
     if memory is not None:
         cfg["memory"] = memory
     monkeypatch.setattr(app_mod, "_load_config", lambda: cfg)
-    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
     monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
     return app_mod.VoxPromptApp()
 
@@ -51,7 +48,7 @@ def test_default_10_minuten_und_abschaltbar(monkeypatch) -> None:
 
 
 def test_entlaedt_alles(vox) -> None:
-    assert vox._unload_models() == ["Whisper", "Sprachmodell", "Laya"]
+    assert vox._unload_models() == ["Spracherkennung", "Sprachmodell", "Laya"]
     assert vox._laya is None and not vox._fake_llm.loaded
 
 
@@ -91,16 +88,11 @@ def test_timer_wartet_waehrend_aufnahme(vox, monkeypatch) -> None:
     assert calls == [] and not vox._idle_unloaded
 
 
-def test_whisper_unload_leert_beide_caches(monkeypatch) -> None:
-    holder = type("ModelHolder", (), {"model": "m", "model_path": "p"})
-    loader = functools.lru_cache(maxsize=2)(lambda path: object())
-    loader("repo")
-    fake = types.SimpleNamespace(ModelHolder=holder, load_model=loader)
-    monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", fake)
-
+def test_spracherkennung_unload(monkeypatch) -> None:
+    monkeypatch.setattr(transcribe, "_model", object())
+    monkeypatch.setattr(transcribe, "_model_path", "p")
     assert transcribe.is_loaded()
     assert transcribe.unload() is True
-    assert holder.model is None and loader.cache_info().currsize == 0
     assert not transcribe.is_loaded() and transcribe.unload() is False
 
 

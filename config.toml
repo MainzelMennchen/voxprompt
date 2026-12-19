@@ -3,11 +3,11 @@
 # damit Modelle, Endpoint und Hotkeys ohne Code-Änderung umstellbar sind.
 
 [transcription]
-# Whisper-Modell für mlx-whisper. Wird beim ersten Lauf automatisch von
-# Hugging Face geladen.
-whisper_model = "mlx-community/whisper-large-v3-mlx"
-# Matrix-/Primärsprache. Deutsch wird erzwungen; englische Fachbegriffe
-# bereinigt später das LLM (Modus 2/3).
+# Spracherkennung: NVIDIA Parakeet TDT 0.6B v3 (parakeet-mlx, CC-BY-4.0). Erkennt Deutsch und
+# Englisch selbst, auch gemischt. Wird beim ersten Lauf in den Modellordner geladen.
+model = "mlx-community/parakeet-tdt-0.6b-v3"
+# Sprache der Oberfläche und Rückfallsprache für Laya, wenn die Spracherkennung am Text
+# nichts erkennt. Die Spracherkennung selbst legt sich nicht auf eine Sprache fest.
 primary_language = "de"
 
 [llm]
@@ -114,7 +114,7 @@ server_command = ["/Users/erik/.local/bin/mlx_lm.server", "--host", "{host}", "-
 server_startup_timeout = 30
 
 [memory]
-# Nach so vielen Minuten ohne Diktat werden Whisper, das Sprachmodell und Laya
+# Nach so vielen Minuten ohne Diktat werden Spracherkennung, Sprachmodell und Laya
 # entladen (Speicher zurück ans System). Das nächste Diktat lädt sie neu und dauert
 # dadurch einmalig ein paar Sekunden länger. 0 = nie entladen.
 unload_after_minutes = 10
@@ -193,7 +193,7 @@ check_interval_hours = 24
 # Auswertung: uv run python scripts/dictation_report.py. Leer = aus.
 dictation_log = "~/voxprompt_data/dictations.jsonl"
 # Aufnahmen zusätzlich als WAV in ~/voxprompt_data/audio/ (gut 30 KB pro Sekunde), um
-# später z. B. Erkennungsfehler von Whisper von Fehlern des Sprachmodells zu trennen.
+# später z. B. Erkennungsfehler der Spracherkennung von Fehlern des Sprachmodells zu trennen.
 save_audio = true
 
 # Trainingsdaten fürs nächste Finetune: jedes ERFOLGREICHE Prompt-Modus-Paar

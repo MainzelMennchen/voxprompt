@@ -83,7 +83,6 @@ def vox(monkeypatch, tmp_path):
         "laya": {"model_dir": "/x/voxprompt_laya_mlx"},
         "logging": {"dictation_log": str(log_path), "save_audio": True},
     })
-    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
     monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
     monkeypatch.setattr(app_mod.audio, "contains_speech", lambda *a, **k: True)
     monkeypatch.setattr(app_mod.transcribe, "transcribe", lambda *a, **k: "erklär mir docker")
@@ -138,11 +137,11 @@ def test_stille_und_halluzination_mit_status(vox, monkeypatch) -> None:
     monkeypatch.setattr(app_mod.audio, "contains_speech", lambda *a, **k: False)
     _dictate(vox)
     monkeypatch.setattr(app_mod.audio, "contains_speech", lambda *a, **k: True)
-    monkeypatch.setattr(app_mod.transcribe, "transcribe", lambda *a, **k: "Vielen Dank.")
+    monkeypatch.setattr(app_mod.transcribe, "transcribe", lambda *a, **k: "Ла ла.")
     _dictate(vox)
     silence, hallu = _events(vox)
     assert silence["status"] == "silence" and silence["audio"] is None
-    assert hallu["status"] == "hallucination" and hallu["transcript"] == "Vielen Dank."
+    assert hallu["status"] == "hallucination" and hallu["transcript"] == "Ла ла."
     assert vox._last is None  # nichts zu korrigieren
 
 

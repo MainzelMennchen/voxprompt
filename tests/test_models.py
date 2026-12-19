@@ -20,7 +20,7 @@ def test_lokaler_pfad_gilt_als_vorhanden(tmp_path) -> None:
 def test_required_models_beachtet_backend_pro_modus(tmp_path) -> None:
     """Nur in-process laufende Modelle muss die App selbst vorhalten."""
     cfg = {
-        "transcription": {"whisper_model": "whisper-x"},
+        "transcription": {"model": "asr-x"},
         "llm": {
             "llm_backend": "endpoint",
             "llm_model": "server-modell",
@@ -31,30 +31,29 @@ def test_required_models_beachtet_backend_pro_modus(tmp_path) -> None:
         },
     }
     req = models_mod.required_models(cfg)
-    assert req == {"Spracherkennung": "whisper-x", "Sprachmodell (Prompt)": "mlx/finetune"}
-    # Reines endpoint-Setup: nur Whisper.
+    assert req == {"Spracherkennung": "asr-x", "Sprachmodell (Prompt)": "mlx/finetune"}
+    # Reines endpoint-Setup: nur Spracherkennung.
     cfg["llm"]["prompt_backend"] = "endpoint"
-    assert models_mod.required_models(cfg) == {"Spracherkennung": "whisper-x"}
+    assert models_mod.required_models(cfg) == {"Spracherkennung": "asr-x"}
 
-import importlib
 
 import voxprompt.models as models
 
 
 def test_required_models_ist_backend_abhaengig() -> None:
-    base = {"transcription": {"whisper_model": "w"}, "llm": {"llm_model": "l"}}
+    base = {"transcription": {"model": "w"}, "llm": {"llm_model": "l"}}
     ep = {**base, "llm": {"llm_backend": "endpoint", "llm_model": "l"}}
     ip = {**base, "llm": {"llm_backend": "inprocess", "llm_model": "l"}}
-    # endpoint: nur Whisper (LLM lädt der Server)
+    # endpoint: nur Spracherkennung (LLM lädt der Server)
     assert models.required_models(ep) == {"Spracherkennung": "w"}
-    # inprocess: Whisper + Sprachmodell
+    # inprocess: Spracherkennung + Sprachmodell
     assert models.required_models(ip) == {"Spracherkennung": "w", "Sprachmodell": "l"}
 
 
 def test_required_models_enthaelt_per_modus_modelle() -> None:
     """inprocess: cleanup_model/prompt_model zählen mit, Duplikate nur einmal."""
     cfg = {
-        "transcription": {"whisper_model": "w"},
+        "transcription": {"model": "w"},
         "llm": {
             "llm_backend": "inprocess",
             "llm_model": "stock",
@@ -72,15 +71,6 @@ def test_required_models_enthaelt_per_modus_modelle() -> None:
     assert models.required_models(cfg) == {"Spracherkennung": "w"}
 
 
-def test_install_session_caches_cached_und_idempotent() -> None:
-    models.install_session_caches()
-    mod = importlib.import_module("mlx_whisper.transcribe")
-    assert hasattr(mod.load_model, "cache_info")  # ist jetzt lru_cache
-    loader = mod.load_model
-    models.install_session_caches()  # zweiter Aufruf darf nicht erneut wrappen
-    assert mod.load_model is loader
-
-
 def test_parse_spec_mit_commit() -> None:
     assert models.parse_spec("org/name") == ("org/name", "", None)
     assert models.parse_spec("org/name/mlx@abc123") == ("org/name", "mlx", "abc123")
@@ -94,7 +84,7 @@ def test_split_repo_mit_und_ohne_unterordner() -> None:
 
 
 def test_required_models_laya_aus_dem_hub_nur_ohne_lokalen_ordner() -> None:
-    cfg = {"transcription": {"whisper_model": "w"}, "llm": {"llm_backend": "endpoint"},
+    cfg = {"transcription": {"model": "w"}, "llm": {"llm_backend": "endpoint"},
            "laya": {"model_repo": "org/laya/mlx"}}
     assert models.required_models(cfg) == {"Spracherkennung": "w", "Entscheidungsmodell": "org/laya/mlx"}
     cfg["laya"]["model_dir"] = "/irgendwo/lokal"
@@ -109,7 +99,7 @@ def test_bundle_config_laedt_e4b_und_laya() -> None:
     cfg = tomllib.loads((Path(__file__).parent.parent / "packaging" / "config.toml").read_text())
     req = models.required_models(cfg)
     assert {k: models.split_repo(v) for k, v in req.items()} == {
-        "Spracherkennung": ("mlx-community/whisper-large-v3-mlx", ""),
+        "Spracherkennung": ("mlx-community/parakeet-tdt-0.6b-v3", ""),
         "Sprachmodell": ("MainzelMennchen/voxprompt-e4b", "4bit"),
         "Entscheidungsmodell": ("MainzelMennchen/LayaVoxprompt", "mlx"),
     }
@@ -437,9 +427,9 @@ def test_platzpruefung_zaehlt_klone_nicht(monkeypatch) -> None:
 
 
 def test_missing_models_mit_eigenem_ordner(monkeypatch) -> None:
-    cfg = {"transcription": {"whisper_model": models.DEFAULT_WHISPER},
+    cfg = {"transcription": {"model": models.DEFAULT_ASR},
            "llm": {"llm_backend": "inprocess", "llm_model": "org/llm@rev1"}}
-    assert models.missing_models(cfg) == [("Sprachmodell", "org/llm@rev1")]  # Whisper: conftest
+    assert models.missing_models(cfg) == [("Sprachmodell", "org/llm@rev1")]  # Spracherkennung: conftest
     _hub(monkeypatch, MODELL)
     models.download_models(models.missing_models(cfg), lambda *a: None)
     assert models.missing_models(cfg) == []

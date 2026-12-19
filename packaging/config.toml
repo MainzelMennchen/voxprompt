@@ -7,7 +7,9 @@
 # diese App-Version; installiert wird in den eigenen Modellordner
 # (~/Library/Application Support/voxprompt/Modelle), vorhandene Dateien aus dem
 # Hugging-Face-Cache werden per Klon übernommen (models.py).
-whisper_model = "mlx-community/whisper-large-v3-mlx@49e6aa286ad60c14352c404340ded53710378a11"
+# Spracherkennung: NVIDIA Parakeet TDT 0.6B v3 (MLX, ~2,5 GB, CC-BY-4.0), erkennt Deutsch und
+# Englisch selbst.
+model = "mlx-community/parakeet-tdt-0.6b-v3@ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15"
 primary_language = "de"
 
 [llm]
@@ -61,7 +63,7 @@ min_speech_ms = 200
 max_recording_seconds = 120
 
 [memory]
-# Nach so vielen Minuten ohne Diktat werden Whisper, das Sprachmodell und Laya
+# Nach so vielen Minuten ohne Diktat werden Spracherkennung, Sprachmodell und Laya
 # entladen (Speicher zurück ans System). Das nächste Diktat lädt sie neu und dauert
 # dadurch einmalig ein paar Sekunden länger. 0 = nie entladen.
 unload_after_minutes = 10

@@ -48,7 +48,7 @@ FALLBACK_TITLES: dict[str, str] = {"idle": "🎙", "recording": "●", "thinking
 DOWNLOAD_RETRY_S = 60
 DL_TITLE = "↓"  # mit Prozent während des Modell-Downloads (selten, nur beim ersten Start)
 
-DEFAULT_WHISPER_MODEL = "mlx-community/whisper-large-v3-mlx"
+DEFAULT_ASR_MODEL = "mlx-community/parakeet-tdt-0.6b-v3"
 DEFAULT_LANGUAGE = "de"
 
 # Notbremse gegen hängende Aufnahmen: geht das 'release'-Event verloren (macOS hat
@@ -187,7 +187,8 @@ class VoxPromptApp(rumps.App):
         llm_cfg = config.get("llm", {})
         updates_cfg = config.get("updates", {})
 
-        self._whisper_model = transcription.get("whisper_model", DEFAULT_WHISPER_MODEL)
+        # Spracherkennung: Parakeet ("model"); ein alter Eintrag "whisper_model" wird ignoriert.
+        self._asr_model = transcription.get("model", DEFAULT_ASR_MODEL)
         self._language = transcription.get("primary_language", DEFAULT_LANGUAGE)
         self._vad_aggressiveness = audio_cfg.get("vad_aggressiveness", 2)
         self._min_speech_ms = audio_cfg.get("min_speech_ms", 200)
@@ -321,7 +322,7 @@ class VoxPromptApp(rumps.App):
         # Vordergrund-App beim Aufnahmestart (Ziel des Diktats, Signal für Laya).
         self._recording_app: context.FrontApp | None = None
 
-        # Leerlauf: nach N Minuten ohne Diktat Whisper, Sprachmodell und Laya entladen
+        # Leerlauf: nach N Minuten ohne Diktat Spracherkennung, Sprachmodell und Laya entladen
         # (RAM/Metal-Speicher zurück ans System); das nächste Diktat lädt sie neu.
         # 0 = nie entladen.
         mem_cfg = config.get("memory", {})
@@ -330,8 +331,6 @@ class VoxPromptApp(rumps.App):
         self._idle_unloaded = False
         self._idle_timer = rumps.Timer(self._check_idle_unload, 15)
 
-        # Whisper-Loader cachen, damit das Modell über Aufrufe im Speicher bleibt.
-        models.install_session_caches()
         # Reste abgebrochener Vorgänge (Stromausfall, Absturz) wegräumen, bevor irgendein
         # Download startet; angefangene Downloads bleiben zum Fortsetzen liegen.
         with contextlib.suppress(Exception):
@@ -861,7 +860,7 @@ class VoxPromptApp(rumps.App):
         threading.Thread(target=self._unload_models, daemon=True).start()
 
     def _unload_models(self) -> list[str]:
-        """Gibt Whisper, In-Process-Sprachmodell und Laya frei. Rückgabe: was entladen wurde.
+        """Gibt Spracherkennung, In-Process-Sprachmodell und Laya frei. Rückgabe: was entladen wurde.
 
         Hält dabei den Processing-Lock: läuft gerade ein Diktat, wird nichts entladen,
         und ein neues Diktat wartet die paar Millisekunden ab, bis das Entladen fertig
@@ -872,7 +871,7 @@ class VoxPromptApp(rumps.App):
                 return []
             freed = []
             if transcribe.unload():
-                freed.append("Whisper")
+                freed.append("Spracherkennung")
             # Liste statt any(): jedes Backend soll entladen werden.
             if any([b.unload() for b in self._llm_backends if hasattr(b, "unload")]):
                 freed.append("Sprachmodell")
@@ -1017,11 +1016,9 @@ class VoxPromptApp(rumps.App):
             t0 = time.monotonic()
             try:
                 print("[voxprompt] transkribiere …", flush=True)
-                # Whisper aus dem eigenen Modellordner (bzw. einem lokalen Ordner), nie
-                # über die Repo-ID: mlx_whisper würde sonst in den HF-Cache laden.
-                raw = transcribe.transcribe(
-                    wav_path, model=models.local_path(self._whisper_model), language=language
-                )
+                # Parakeet aus dem eigenen Modellordner (bzw. einem lokalen Ordner), nie
+                # über die Repo-ID: parakeet-mlx würde sonst in den HF-Cache laden.
+                raw = transcribe.transcribe(wav_path, model=models.local_path(self._asr_model))
             except Exception as exc:
                 rec.update(status="transcribe_error", error=str(exc))
                 print(f"[voxprompt] Transkription fehlgeschlagen: {exc}", flush=True)

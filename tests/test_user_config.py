@@ -37,7 +37,6 @@ def test_fehlerhafte_datei_wird_ignoriert_und_gemeldet(monkeypatch, _keine_perso
     assert app_mod._load_config() == {"logging": {"dictation_log": ""}}
     assert app_mod._user_config_error
 
-    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
     monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
     vox = app_mod.VoxPromptApp()
     titles = []
@@ -59,7 +58,6 @@ def test_app_schaltet_protokoll_ueber_persoenliche_config_ein(
     log = tmp_path / "data" / "dictations.jsonl"
     _keine_persoenliche_config.write_text(
         f'[logging]\ndictation_log = "{log}"\nsave_audio = true\n')
-    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
     monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
     vox = app_mod.VoxPromptApp()
     assert vox._dictlog.enabled and vox._dictlog.path == log

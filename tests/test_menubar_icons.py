@@ -66,7 +66,6 @@ def test_icons_sitzen_mittig(name) -> None:
 @pytest.fixture
 def vox(monkeypatch):
     monkeypatch.setattr(app_mod, "_load_config", lambda: {"llm": {"llm_backend": "endpoint"}})
-    monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
     monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
     v = app_mod.VoxPromptApp()
     for name in ("_sync_language_menu", "_sync_update_item", "_drain_notifications",

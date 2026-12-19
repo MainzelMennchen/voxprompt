@@ -33,7 +33,6 @@ EXTRA_NATIVE = [
 
 # Pakete, die ihren Lizenztext nicht mitliefern: Lizenz laut Projekt und Rechteinhaber.
 FALLBACK = {
-    "mlx-whisper": ("MIT", "Copyright © 2023 Apple Inc."),
     "pyobjc-framework-ApplicationServices": ("MIT", "Copyright 2002-2026 Ronald Oussoren and the PyObjC contributors"),
     "sentencepiece": ("Apache-2.0", "Copyright Google LLC"),
     "tokenizers": ("Apache-2.0", "Copyright The Hugging Face team"),
@@ -56,11 +55,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
 
 
 def apache_text() -> str:
-    """Vollständiger Apache-2.0-Text aus einem Paket, das ihn mitliefert (requests)."""
-    for f in md.distribution("requests").files or []:
+    """Vollständiger Apache-2.0-Text aus einem Paket, das ihn mitliefert (huggingface-hub)."""
+    for f in md.distribution("huggingface-hub").files or []:
         if "LICENSE" in f.name.upper():
-            return Path(f.locate()).read_text(encoding="utf-8").strip()
-    raise SystemExit("Apache-2.0-Text nicht gefunden (requests ohne LICENSE?)")
+            text = Path(f.locate()).read_text(encoding="utf-8").strip()
+            if "Apache License" in text:
+                return text
+    raise SystemExit("Apache-2.0-Text nicht gefunden (huggingface-hub ohne LICENSE?)")
 
 
 def fallback_text(name: str) -> str | None:
@@ -180,7 +181,10 @@ def main() -> None:
         "VoxPrompt – Lizenzen der mitgelieferten Software\n"
         "VoxPrompt itself: GNU General Public License v3.0, https://github.com/MainzelMennchen/voxprompt\n\n"
         "Die Sprachmodelle werden beim ersten Start getrennt von Hugging Face geladen und stehen unter\n"
-        "eigenen Lizenzen (siehe die Modellkarten). This app bundles the following third-party software:\n\n"
+        "eigenen Lizenzen (siehe die Modellkarten). Spracherkennung: NVIDIA Parakeet TDT 0.6B v3\n"
+        "(https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), CC BY 4.0\n"
+        "(https://creativecommons.org/licenses/by/4.0/), MLX-Umwandlung von mlx-community.\n\n"
+        "This app bundles the following third-party software:\n\n"
         + "\n".join(summary) + "\n\n"
     )
     out_path.write_text(header + "\n".join(parts), encoding="utf-8")

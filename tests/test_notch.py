@@ -153,7 +153,6 @@ def vox(monkeypatch):
         monkeypatch.setattr(app_mod, "_load_config", lambda: {
             "llm": {"llm_backend": "endpoint"}, "output": output or {},
         })
-        monkeypatch.setattr(app_mod.models, "install_session_caches", lambda: None)
         monkeypatch.setattr(app_mod.models, "missing_models", lambda _c: [])
         monkeypatch.setattr(app_mod.output, "to_clipboard", lambda _t: None)
         return app_mod.VoxPromptApp()

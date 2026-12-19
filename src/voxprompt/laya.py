@@ -17,7 +17,7 @@ Gerechnet wird standardmäßig auf der CPU: Auf dem M5 multipliziert die GPU fp3
 nur auf ~1e-3 genau, über die 22 Encoder-Schichten weicht das Ergebnis dann um bis zu
 0,85 Logit vom Original ab. Auf der CPU stimmt es auf 3e-4 (gemessen an 341 Testdiktaten,
 voxprompt-laya-data reference.jsonl) bei ~60 ms pro Diktat, und die GPU bleibt für
-Whisper und das Sprachmodell frei.
+Spracherkennung und Sprachmodell frei.
 
 Herkunft: Modellaufbau und Entscheidungskopf (u. a. der Aufbau von Frage, [MASK]-Markern
 und Optionen, vgl. `laya.common.build_head`) sind aus Laya von Convai Innovations
@@ -232,7 +232,7 @@ class Laya:
 
     def logits(self, ids: list[int], markers: list[int]) -> list[float]:
         # mx.stream statt set_default_device: gilt nur hier, nicht für die anderen
-        # MLX-Nutzer im Prozess (Whisper, Sprachmodell).
+        # MLX-Nutzer im Prozess (Spracherkennung, Sprachmodell).
         with self._lock, mx.stream(self.device):
             out = self.model(mx.array([ids]), mx.array(markers))
             mx.eval(out)

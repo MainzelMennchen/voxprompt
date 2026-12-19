@@ -2,8 +2,8 @@
 
 Nimmt über sounddevice in einen Puffer auf, solange Push-to-Talk aktiv ist,
 und schreibt die Aufnahme beim Stoppen als temporäre WAV-Datei (soundfile).
-16 kHz mono genügt für Whisper. `contains_speech()` filtert leere/stille
-Aufnahmen, damit Whisper bei Stille keinen Geistertext halluziniert.
+16 kHz mono erwartet die Spracherkennung (Parakeet). `contains_speech()` filtert leere/stille
+Aufnahmen, damit sie gar nicht erst transkribiert werden.
 """
 
 from __future__ import annotations

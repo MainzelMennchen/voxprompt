@@ -1,57 +1,47 @@
-"""Spracherkennung über mlx-whisper (Schritt 3) + Halluzinations-Guard (Schritt 7).
+"""Spracherkennung über NVIDIA Parakeet TDT 0.6B v3 (parakeet-mlx) + Plausibilitäts-Guard.
 
-Dünner Wrapper um mlx_whisper.transcribe(). Lädt das Modell aus der Config und
-erzwingt die Primärsprache (Deutsch). Gibt den reinen Transkript-String zurück.
-`looks_like_hallucination()` erkennt typischen Whisper-Geistertext bei Stille.
+Parakeet erkennt Deutsch und Englisch selbst (auch gemischt) und setzt Satzzeichen und
+Großschreibung. Anders als Whisper erfindet es bei Stille keine Floskeln wie „Vielen Dank.“;
+bei Genuschel springt es aber gelegentlich in eine fremde Schrift (z. B. kyrillisch).
+`looks_like_hallucination()` fängt das und Wort-Schleifen ab.
+
+Das Modell wird beim ersten Diktat aus dem Modellordner geladen und bleibt bis `unload()`
+im Speicher.
 """
 
 from __future__ import annotations
 
 import re
+import threading
 
-import mlx_whisper
 import numpy as np
 import soundfile as sf
 
-DEFAULT_MODEL = "mlx-community/whisper-large-v3-mlx"
+DEFAULT_MODEL = "mlx-community/parakeet-tdt-0.6b-v3"
 SAMPLE_RATE = 16_000
 
-# Bekannte Whisper-Halluzinationen (Untertitel-/Outro-Floskeln), die bei
-# Stille auftauchen. Vergleich case-insensitiv; greift nur, wenn sie praktisch die
-# GANZE Ausgabe sind (sonst könnte echter Text fälschlich verworfen werden).
-_HALLUCINATION_PHRASES = (
-    # German
-    "vielen dank",
-    "vielen dank.",
-    "tschüss",
-    "amara.org",
-    "untertitel",
-    "untertitelung des zdf für funk",
-    "untertitel im auftrag des zdf",
-    "untertitel der amara.org-community",
-    "das war's",
-    "bis zum nächsten mal",
-    # English
-    "thank you",
-    "subtitles",
-    "this is all",
-    "that's it",
-)
+_lock = threading.Lock()
+_model = None
+_model_path: str | None = None
+
+# Buchstaben, die in deutschem oder englischem Text vorkommen (Latein inkl. Umlaute/Akzente).
+_LATIN = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿĀ-ž]")
+_LETTER = re.compile(r"[^\W\d_]")
 
 
 def looks_like_hallucination(text: str) -> bool:
-    """True, wenn der Text wie Whisper-Geistertext aussieht (verwerfen statt einfügen)."""
+    """True, wenn der Text nicht nach einem echten Diktat aussieht (verwerfen statt einfügen)."""
     t = text.strip()
     if len(t) < 2:
         return True
-    low = t.lower().strip(" .!?\"'")
+    low = t.lower()
 
-    # Bekannte Floskel, die im Wesentlichen die ganze Ausgabe ist.
-    for phrase in _HALLUCINATION_PHRASES:
-        if low == phrase or (low.startswith(phrase) and len(low) <= len(phrase) + 4):
-            return True
+    # Überwiegend fremde Schrift (kyrillisch, griechisch, …): Parakeet hat sich verhört.
+    letters = _LETTER.findall(low)
+    if letters and sum(1 for c in letters if _LATIN.match(c)) / len(letters) < 0.7:
+        return True
 
-    # Starke Wort-/Phrasen-Wiederholung (z. B. "danke danke danke danke").
+    # Starke Wort-/Phrasen-Wiederholung (z. B. "la la la la la la").
     words = re.findall(r"\w+", low)
     if len(words) >= 4 and len(set(words)) == 1:
         return True
@@ -64,9 +54,9 @@ def looks_like_hallucination(text: str) -> bool:
 def _load_audio(wav_path: str) -> np.ndarray:
     """Liest die WAV als float32-mono-Array (16 kHz).
 
-    Bewusst über soundfile statt über den Pfad: mlx-whisper würde für einen Pfad
-    ffmpeg aufrufen; mit einem fertigen Array entfällt diese Systemabhängigkeit.
-    Der Recorder schreibt bereits 16 kHz mono.
+    Über soundfile statt über den Pfad: parakeet-mlx würde für einen Pfad ffmpeg aufrufen;
+    mit einem fertigen Array entfällt diese Systemabhängigkeit. Der Recorder schreibt
+    bereits 16 kHz mono.
     """
     audio, sample_rate = sf.read(wav_path, dtype="float32")
     if audio.ndim > 1:
@@ -74,58 +64,54 @@ def _load_audio(wav_path: str) -> np.ndarray:
     if sample_rate != SAMPLE_RATE:
         print(
             f"[transcribe] Warnung: {sample_rate} Hz statt {SAMPLE_RATE} Hz — "
-            "Whisper erwartet 16 kHz.",
+            "Parakeet erwartet 16 kHz.",
             flush=True,
         )
     return np.ascontiguousarray(audio)
 
 
 def is_loaded() -> bool:
-    """True, wenn ein Whisper-Modell im Speicher gehalten wird."""
-    holder, loader = _whisper_caches()
-    cached = loader is not None and hasattr(loader, "cache_info") and loader.cache_info().currsize > 0
-    return cached or (holder is not None and holder.model is not None)
+    """True, wenn das Spracherkennungsmodell im Speicher gehalten wird."""
+    return _model is not None
 
 
 def unload() -> bool:
-    """Gibt das gecachte Whisper-Modell frei. True, wenn eins geladen war.
+    """Gibt das Spracherkennungsmodell frei. True, wenn eins geladen war.
 
-    Zwei Stellen halten es: mlx-whispers `ModelHolder` (Klassenattribut) und der
-    lru_cache um `load_model` aus `models.install_session_caches()`. Beide leeren;
-    das nächste `transcribe()` lädt neu. Die Metal-Buffer gibt erst `mx.clear_cache()`
-    beim Aufrufer zurück.
+    Die Metal-Buffer gibt erst `mx.clear_cache()` beim Aufrufer zurück.
     """
-    if not is_loaded():
-        return False
-    holder, loader = _whisper_caches()
-    if holder is not None:
-        holder.model = None
-        holder.model_path = None
-    if loader is not None and hasattr(loader, "cache_clear"):
-        loader.cache_clear()
-    return True
+    global _model, _model_path
+    with _lock:
+        if _model is None:
+            return False
+        _model = None
+        _model_path = None
+        return True
 
 
-def _whisper_caches():
-    # `mlx_whisper.transcribe` ist im Paket die Funktion, nicht das Modul.
-    import sys
+def _get_model(model: str):
+    global _model, _model_path
+    with _lock:
+        if _model is None or _model_path != model:
+            from parakeet_mlx import from_pretrained
 
-    module = sys.modules.get("mlx_whisper.transcribe")
-    return getattr(module, "ModelHolder", None), getattr(module, "load_model", None)
+            _model = from_pretrained(model)
+            _model_path = model
+        return _model
 
 
-def transcribe(wav_path: str, model: str = DEFAULT_MODEL, language: str = "de") -> str:
+def transcribe(wav_path: str, model: str = DEFAULT_MODEL) -> str:
     """Transkribiert eine WAV-Datei und gibt den reinen Text zurück.
 
-    Die Sprache wird bewusst erzwungen (Default Deutsch): Deutsch ist die
-    Matrix-Sprache, englische Fachbegriffe bereinigt später das LLM (Schritt 5/6).
-    Das Modell wird von mlx-whisper beim ersten Lauf von Hugging Face geladen
-    und danach gecacht.
+    `model` ist ein lokaler Modellordner (config.json + model.safetensors) oder eine
+    Hugging-Face-Repo-ID. Die Sprache erkennt Parakeet selbst.
     """
+    import mlx.core as mx
+    from parakeet_mlx.audio import get_logmel
+
     audio = _load_audio(wav_path)
-    result = mlx_whisper.transcribe(
-        audio,
-        path_or_hf_repo=model,
-        language=language,
-    )
-    return result.get("text", "").strip()
+    m = _get_model(model)
+    if len(audio) < m.preprocessor_config.hop_length:
+        return ""
+    mel = get_logmel(mx.array(audio), m.preprocessor_config)
+    return m.generate(mel)[0].text.strip()
