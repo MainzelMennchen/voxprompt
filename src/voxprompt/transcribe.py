@@ -89,13 +89,43 @@ def unload() -> bool:
         return True
 
 
+def _load_parakeet(model: str):
+    """Lädt Parakeet aus einem Modellordner (config.json + model.safetensors).
+
+    Nachgebaut statt `parakeet_mlx.from_pretrained`: das öffnet die config.json ohne
+    Kodierung, und die aus dem Finder gestartete App läuft mit ASCII als Standard. Die
+    Config enthält Sonderzeichen im Vokabular -> UnicodeDecodeError. Hier explizit UTF-8.
+    Eine Hugging-Face-Repo-ID wird erst in den HF-Cache geladen (nur Entwicklung).
+    """
+    import json
+    import os
+
+    import mlx.core as mx
+    from mlx.utils import tree_flatten, tree_unflatten
+    from parakeet_mlx.utils import from_config
+
+    if os.path.isdir(model):
+        config_path = os.path.join(model, "config.json")
+        weights = os.path.join(model, "model.safetensors")
+    else:
+        from huggingface_hub import hf_hub_download
+
+        config_path = hf_hub_download(model, "config.json")
+        weights = hf_hub_download(model, "model.safetensors")
+    with open(config_path, encoding="utf-8") as f:
+        config = json.load(f)
+    m = from_config(config)
+    m.load_weights(weights)
+    params = [(k, v.astype(mx.bfloat16)) for k, v in tree_flatten(m.parameters())]
+    m.update(tree_unflatten(params))
+    return m
+
+
 def _get_model(model: str):
     global _model, _model_path
     with _lock:
         if _model is None or _model_path != model:
-            from parakeet_mlx import from_pretrained
-
-            _model = from_pretrained(model)
+            _model = _load_parakeet(model)
             _model_path = model
         return _model
 
