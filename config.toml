@@ -124,7 +124,7 @@ unload_after_minutes = 10
 # scripts/convert_mlx.py. Fehlt das Verzeichnis, wird jedes Diktat nur bereinigt.
 # 2026-12-18: Laya v2 (DeepSeek-Daten, auch ohne App trainiert). Zurück auf v1: ".../voxprompt_laya_mlx"
 # und app_weight = 1.0 (v1 kennt die App "unbekannt" nicht).
-model_dir = "/Users/erik/dev/voxprompt-laya-data/models/voxprompt_laya_v2_mlx"
+model_dir = "/Users/erik/dev/voxprompt-laya-data/models/voxprompt_laya_v2c_mlx"
 # Ab dieser Wahrscheinlichkeit gilt ein Diktat als Prompt. 0.5 = wie im Test. Höher = vorsichtiger.
 threshold = 0.5
 # Anteil der erkannten App an der Entscheidung (0..1). Laya rechnet einmal mit und einmal ohne App
