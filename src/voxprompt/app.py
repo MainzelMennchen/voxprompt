@@ -747,7 +747,7 @@ class VoxPromptApp(rumps.App):
                     model_override=self._mode_models.get(new_mode),
                     request_overrides=self._mode_request_overrides.get(new_mode),
                     prompt_set=self._prompt_set,
-                    glossary=self._glossary_terms(),
+                    glossary=glossary.relevant_terms(last["transcript"], self._glossary_terms()),
                 )
             except Exception as exc:
                 print(f"[voxprompt] Korrektur fehlgeschlagen: {exc}", flush=True)
@@ -1109,7 +1109,7 @@ class VoxPromptApp(rumps.App):
                     model_override=model_for_mode,
                     request_overrides=self._mode_request_overrides.get(mode),
                     prompt_set=self._prompt_set,
-                    glossary=terms,
+                    glossary=glossary.relevant_terms(raw, terms),
                 )
                 rec["status"] = "ok"
                 title = self._t("result.ready.title", auto=auto_label)

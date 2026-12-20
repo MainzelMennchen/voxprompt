@@ -180,3 +180,32 @@ def apply_fuzzy(text: str, terms: list[str], threshold: float = DEFAULT_THRESHOL
         i += n
     out.append(text[pos:])
     return "".join(out), changes
+
+
+# --- Auswahl für den Systemprompt -----------------------------------------------------------------
+# Nur Fachwörter, die im Diktat (vielleicht falsch geschrieben) vorkommen könnten, gehen an E4B. Mit der
+# ganzen Liste erfindet das Modell bei kurzen oder unverständlichen Diktaten sonst Fachwörter dazu
+# („Nah, dear, dead.“ → „Erkläre mir den Unterschied zwischen DeepSeek und Claude.“).
+REL_MAX = 0.40     # Wortgruppe höchstens so verschieden vom Fachwort (normierte Levenshtein-Distanz)
+REL_SOUND = 0.50   # bei gleichem Klang (Soundex) darf es etwas mehr sein
+
+
+def relevant_terms(text: str, terms: list[str]) -> list[str]:
+    """Die Fachwörter, denen ein Wort oder eine Wortgruppe (bis MAX_NGRAM Wörter) im Text ähnelt."""
+    if not terms or not text:
+        return []
+    toks = [t for t in (_fold(w) for w in text.split()) if t]
+    grams = {"".join(toks[i:i + n]) for n in range(1, MAX_NGRAM + 1) for i in range(len(toks) - n + 1)}
+    out = []
+    for term in terms:
+        ft = _fold(term)
+        if not ft:
+            continue
+        for g in grams:
+            if abs(len(g) - len(ft)) > max(len(ft) // 2, 2):
+                continue
+            r = _levenshtein(g, ft) / max(len(g), len(ft))
+            if r <= REL_MAX or (r <= REL_SOUND and _soundex(g) == _soundex(ft)):
+                out.append(term)
+                break
+    return out

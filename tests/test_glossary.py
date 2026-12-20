@@ -88,3 +88,13 @@ def test_suffix_gleich_wie_im_training():
     ns: dict = {}
     exec(text[start:text.index(")\n", start) + 1], ns)
     assert ns["GLOSSAR_SUFFIX"] == glossary.SUFFIX
+
+
+def test_nur_passende_fachwoerter_in_den_systemprompt():
+    terms = ["DeepSeek", "Claude", "Laya", "Parakeet", "GGUF", "OpenRouter"]
+    assert glossary.relevant_terms("Nah, dear, dead.", terms) == []
+    assert glossary.relevant_terms("den Treiber in Linden statt INSD", terms) == []
+    assert glossary.relevant_terms("mit Cloed bearbeitet", terms) == ["Claude"]
+    assert glossary.relevant_terms("von MLX auf DGUF umstellen", terms) == ["GGUF"]
+    assert glossary.relevant_terms("über Open Router", terms) == ["OpenRouter"]
+    assert glossary.relevant_terms("", terms) == []
