@@ -35,12 +35,6 @@ SUFFIX = ("\n\nFachwörter des Sprechers: {terms}. Die Spracherkennung schreibt 
           "bleibt stehen, und ein Fachwort, das nicht gemeint ist, fügst du nicht ein.")
 
 TEMPLATE = """# Fachwörter für VoxPrompt: ein Wort oder Name pro Zeile, genau so geschrieben, wie es erscheinen soll.
-# Die Spracherkennung hört solche Namen oft falsch („Deep Seq“, „Cloud“). VoxPrompt gleicht ähnliche
-# Wörter an und gibt die Liste dem Sprachmodell mit. Zeilen mit # werden ignoriert.
-# Beispiele (das # entfernen, um sie zu nutzen):
-# DeepSeek
-# Claude
-# OpenRouter
 """
 
 _cache_lock = threading.Lock()

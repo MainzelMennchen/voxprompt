@@ -217,8 +217,9 @@ save_audio = true   # recordings as WAV in ~/voxprompt_data/audio/
 ## Custom words
 
 Names and technical terms that speech recognition often gets wrong ("Deep Seq", "Cloud" for Claude)
-go into your own list: the **Custom Words …** menu item opens
-`~/Library/Application Support/voxprompt/Fachwoerter.txt` in TextEdit, one word per line.
+go into your own list: the **Custom Words …** menu item opens a small window, one word per line. It saves
+automatically as you type, and the next dictation uses the new list. The list is the plain text file
+`~/Library/Application Support/voxprompt/Fachwoerter.txt`.
 
 - Speech recognition knows the list: once Parakeet starts writing a listed word, it prefers to finish it
   ("DeepSeag" → DeepSeek, "Cloed" → Claude). Like Handy's engine (transcribe.cpp), only the choice between word

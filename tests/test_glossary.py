@@ -98,3 +98,15 @@ def test_nur_passende_fachwoerter_in_den_systemprompt():
     assert glossary.relevant_terms("von MLX auf DGUF umstellen", terms) == ["GGUF"]
     assert glossary.relevant_terms("über Open Router", terms) == ["OpenRouter"]
     assert glossary.relevant_terms("", terms) == []
+
+
+def test_fenster_speichert_atomar(tmp_path):
+    from voxprompt import glossary_window
+
+    p = tmp_path / "sub" / "Fachwoerter.txt"
+    glossary_window.save_text(str(p), "DeepSeek\nClaude")
+    assert p.read_text(encoding="utf-8") == "DeepSeek\nClaude\n"
+    assert glossary.load(str(p)) == ["DeepSeek", "Claude"]
+    glossary_window.save_text(str(p), "DeepSeek\nClaude\nLaya\n")
+    assert glossary.load(str(p)) == ["DeepSeek", "Claude", "Laya"]
+    assert [f.name for f in p.parent.iterdir()] == ["Fachwoerter.txt"]   # keine Reste

@@ -23,6 +23,14 @@ TEXTS: dict[str, dict[str, str]] = {
     "menu.update_source": {"de": "⬆︎ Version {version} ansehen", "en": "⬆︎ View Version {version}"},
     "menu.licenses": {"de": "Lizenzen …", "en": "Licenses …"},
     "menu.glossary": {"de": "Fachwörter …", "en": "Custom Words …"},
+    "glossary.window.title": {"de": "Fachwörter", "en": "Custom Words"},
+    "glossary.window.hint": {
+        "de": "Ein Wort oder Name pro Zeile, genau so geschrieben, wie es erscheinen soll. "
+              "Zeilen mit # zählen nicht. Wird beim Tippen automatisch gespeichert und gilt ab dem nächsten Diktat.",
+        "en": "One word or name per line, spelled exactly as it should appear. "
+              "Lines starting with # are ignored. Saved automatically as you type; applies from the next dictation.",
+    },
+    "glossary.window.saved": {"de": "Gespeichert um {time}", "en": "Saved at {time}"},
     "menu.quit": {"de": "Beenden", "en": "Quit"},
 
     # --- Sprache ---

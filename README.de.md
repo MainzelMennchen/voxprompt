@@ -220,8 +220,9 @@ save_audio = true   # Aufnahmen als WAV in ~/voxprompt_data/audio/
 ## Fachwörter
 
 Namen und Fachbegriffe, die die Spracherkennung oft falsch hört („Deep Seq“, „Cloud“ statt Claude),
-kommen in eine eigene Liste: Menü **Fachwörter …** öffnet die Datei
-`~/Library/Application Support/voxprompt/Fachwoerter.txt` in TextEdit, ein Wort pro Zeile.
+kommen in eine eigene Liste: Menü **Fachwörter …** öffnet ein kleines Fenster, ein Wort pro Zeile. Es
+speichert beim Tippen automatisch, und schon das nächste Diktat nutzt die neue Liste. Die Liste ist die
+Textdatei `~/Library/Application Support/voxprompt/Fachwoerter.txt`.
 
 - Die Spracherkennung kennt die Liste: Hat Parakeet ein Fachwort angefangen, schreibt es dieses lieber
   zu Ende („DeepSeag“ → DeepSeek, „Cloed“ → Claude). Wie bei Handys Engine (transcribe.cpp) wird nur die

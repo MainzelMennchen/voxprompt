@@ -458,11 +458,22 @@ class VoxPromptApp(rumps.App):
         super().run()
 
     def _on_glossary(self, _sender=None) -> None:
-        """Öffnet die Fachwortliste in TextEdit (legt sie mit Erklärung an, falls sie fehlt)."""
+        """Öffnet die Fachwortliste in einem eigenen Fenster, das beim Tippen selbst speichert."""
         try:
-            subprocess.Popen(["open", "-e", glossary.ensure_file(self._glossary_file)])
+            path = glossary.ensure_file(self._glossary_file)
         except OSError as exc:
             self._notify(self._t("menu.glossary"), str(exc))
+            return
+        try:
+            from voxprompt import glossary_window
+
+            glossary_window.show(
+                path, title=self._t("glossary.window.title"), hint=self._t("glossary.window.hint"),
+                saved_fmt=self._t("glossary.window.saved"),
+                on_error=lambda msg: self._notify(self._t("menu.glossary"), msg))
+        except Exception as exc:  # Fenster geht nicht (z. B. ohne AppKit): wie früher TextEdit
+            print(f"[voxprompt] Fachwort-Fenster: {exc}", flush=True)
+            subprocess.Popen(["open", "-e", path])
 
     def _glossary_terms(self) -> list[str]:
         if not self._glossary_enabled:
