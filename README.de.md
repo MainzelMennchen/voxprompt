@@ -217,6 +217,20 @@ dictation_log = "~/voxprompt_data/dictations.jsonl"
 save_audio = true   # Aufnahmen als WAV in ~/voxprompt_data/audio/
 ```
 
+## Fachwörter
+
+Namen und Fachbegriffe, die die Spracherkennung oft falsch hört („Deep Seq“, „Cloud“ statt Claude),
+kommen in eine eigene Liste: Menü **Fachwörter …** öffnet die Datei
+`~/Library/Application Support/voxprompt/Fachwoerter.txt` in TextEdit, ein Wort pro Zeile.
+
+- Fast gleich geschriebene Wörter werden direkt nach der Spracherkennung angeglichen
+  („Deepseq“ → DeepSeek, „Open Router“ → OpenRouter), nach dem Vorbild von Handy, aber strenger:
+  normale Wörter wie „Cloud“ bleiben stehen.
+- Das Sprachmodell bekommt die Liste mit und entscheidet aus dem Zusammenhang, ob „Cloud“ Claude meint.
+  Dafür ist E4B ab V3c2 trainiert (Prompt-Satz `e4b-v3c`).
+
+Abschalten oder anpassen in `[glossary]` der Config (`enabled`, `fuzzy`, `threshold`, `file`).
+
 ## Modi
 
 Es gibt nichts auszuwählen: Bei jedem Diktat entscheidet ein kleiner Klassifikator
