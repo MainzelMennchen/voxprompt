@@ -192,6 +192,8 @@ class VoxPromptApp(rumps.App):
         self._glossary_enabled = bool(glossary_cfg.get("enabled", True))
         self._glossary_file = os.path.expanduser(glossary_cfg.get("file") or glossary.DEFAULT_FILE)
         self._glossary_fuzzy = bool(glossary_cfg.get("fuzzy", True))
+        # Parakeet schreibt angefangene Fachwörter lieber zu Ende (phrase_boost.py, wie Handy).
+        self._glossary_asr = bool(glossary_cfg.get("speech_recognition", True))
         self._glossary_threshold = float(glossary_cfg.get("threshold", glossary.DEFAULT_THRESHOLD))
 
         # Spracherkennung: Parakeet ("model"); ein alter Eintrag "whisper_model" wird ignoriert.
@@ -1044,7 +1046,9 @@ class VoxPromptApp(rumps.App):
                 print("[voxprompt] transkribiere …", flush=True)
                 # Parakeet aus dem eigenen Modellordner (bzw. einem lokalen Ordner), nie
                 # über die Repo-ID: parakeet-mlx würde sonst in den HF-Cache laden.
-                raw = transcribe.transcribe(wav_path, model=models.local_path(self._asr_model))
+                raw = transcribe.transcribe(
+                    wav_path, model=models.local_path(self._asr_model),
+                    terms=self._glossary_terms() if self._glossary_asr else None)
             except Exception as exc:
                 rec.update(status="transcribe_error", error=str(exc))
                 print(f"[voxprompt] Transkription fehlgeschlagen: {exc}", flush=True)

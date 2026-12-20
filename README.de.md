@@ -223,13 +223,17 @@ Namen und Fachbegriffe, die die Spracherkennung oft falsch hört („Deep Seq“
 kommen in eine eigene Liste: Menü **Fachwörter …** öffnet die Datei
 `~/Library/Application Support/voxprompt/Fachwoerter.txt` in TextEdit, ein Wort pro Zeile.
 
+- Die Spracherkennung kennt die Liste: Hat Parakeet ein Fachwort angefangen, schreibt es dieses lieber
+  zu Ende („DeepSeag“ → DeepSeek, „Cloed“ → Claude). Wie bei Handys Engine (transcribe.cpp) wird nur die
+  Wahl zwischen Wortstücken beeinflusst, nie ob überhaupt etwas geschrieben wird, und das erste Stück bekommt
+  keinen Bonus: Fachwörter tauchen weder in Stille noch mitten in normalen Wörtern auf. Kostet keine Zeit.
 - Fast gleich geschriebene Wörter werden direkt nach der Spracherkennung angeglichen
   („Deepseq“ → DeepSeek, „Open Router“ → OpenRouter), nach dem Vorbild von Handy, aber strenger:
   normale Wörter wie „Cloud“ bleiben stehen.
-- Das Sprachmodell bekommt die Liste mit und entscheidet aus dem Zusammenhang, ob „Cloud“ Claude meint.
+- Das Sprachmodell bekommt die Fachwörter mit, die im Diktat vorkommen könnten, und entscheidet aus dem Zusammenhang, ob „Cloud“ Claude meint.
   Dafür ist E4B ab V3c2 trainiert (Prompt-Satz `e4b-v3c`).
 
-Abschalten oder anpassen in `[glossary]` der Config (`enabled`, `fuzzy`, `threshold`, `file`).
+Abschalten oder anpassen in `[glossary]` der Config (`enabled`, `speech_recognition`, `fuzzy`, `threshold`, `file`).
 
 ## Modi
 

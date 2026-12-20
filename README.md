@@ -220,12 +220,16 @@ Names and technical terms that speech recognition often gets wrong ("Deep Seq", 
 go into your own list: the **Custom Words …** menu item opens
 `~/Library/Application Support/voxprompt/Fachwoerter.txt` in TextEdit, one word per line.
 
+- Speech recognition knows the list: once Parakeet starts writing a listed word, it prefers to finish it
+  ("DeepSeag" → DeepSeek, "Cloed" → Claude). Like Handy's engine (transcribe.cpp), only the choice between word
+  pieces is biased, never whether something is written at all, and the first piece gets no bonus, so listed
+  words do not appear in silence or inside ordinary words. It costs no time.
 - Nearly identical spellings are fixed right after transcription ("Deepseq" → DeepSeek,
   "Open Router" → OpenRouter), modelled on Handy but stricter: ordinary words like "Cloud" stay.
-- The language model receives the list and decides from context whether "Cloud" means Claude.
+- The language model receives the listed words that may occur in the dictation and decides from context whether "Cloud" means Claude.
   E4B is trained for this from V3c2 on (prompt set `e4b-v3c`).
 
-Turn it off or tune it in the `[glossary]` section of the config (`enabled`, `fuzzy`, `threshold`, `file`).
+Turn it off or tune it in the `[glossary]` section of the config (`enabled`, `speech_recognition`, `fuzzy`, `threshold`, `file`).
 
 ## Modes
 

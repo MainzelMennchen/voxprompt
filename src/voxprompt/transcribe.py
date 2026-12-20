@@ -130,11 +130,25 @@ def _get_model(model: str):
         return _model
 
 
-def transcribe(wav_path: str, model: str = DEFAULT_MODEL) -> str:
+_boost_cache: tuple | None = None   # (Modell, Fachwörter, PhraseBoost)
+
+
+def _boost_for(m, terms: list[str]):
+    global _boost_cache
+    from voxprompt.phrase_boost import PhraseBoost
+
+    key = tuple(terms)
+    if _boost_cache is None or _boost_cache[0] is not m or _boost_cache[1] != key:
+        _boost_cache = (m, key, PhraseBoost(list(terms), m.vocabulary))
+    return _boost_cache[2]
+
+
+def transcribe(wav_path: str, model: str = DEFAULT_MODEL, terms: list[str] | None = None) -> str:
     """Transkribiert eine WAV-Datei und gibt den reinen Text zurück.
 
     `model` ist ein lokaler Modellordner (config.json + model.safetensors) oder eine
-    Hugging-Face-Repo-ID. Die Sprache erkennt Parakeet selbst.
+    Hugging-Face-Repo-ID. Die Sprache erkennt Parakeet selbst. `terms`: Fachwörter, die
+    Parakeet lieber zu Ende schreibt (phrase_boost.py); nur bei TDT-Modellen.
     """
     import mlx.core as mx
     from parakeet_mlx.audio import get_logmel
@@ -144,4 +158,17 @@ def transcribe(wav_path: str, model: str = DEFAULT_MODEL) -> str:
     if len(audio) < m.preprocessor_config.hop_length:
         return ""
     mel = get_logmel(mx.array(audio), m.preprocessor_config)
+    if terms:
+        from parakeet_mlx.alignment import sentences_to_result, tokens_to_sentences
+        from parakeet_mlx.parakeet import DecodingConfig, ParakeetTDT
+
+        from voxprompt.phrase_boost import decode_greedy_boosted
+
+        boost = _boost_for(m, terms) if isinstance(m, ParakeetTDT) else None
+        if boost:
+            features, lengths = m.encoder(mx.expand_dims(mel, 0) if mel.ndim == 2 else mel)
+            mx.eval(features, lengths)
+            tokens = decode_greedy_boosted(m, features[0:1], int(lengths[0]), boost)
+            result = sentences_to_result(tokens_to_sentences(tokens, DecodingConfig().sentence))
+            return result.text.strip()
     return m.generate(mel)[0].text.strip()

@@ -168,11 +168,13 @@ max_recording_seconds = 120
 
 [glossary]
 # Fachwörter: eigene Liste (ein Wort pro Zeile, Menü „Fachwörter …“), damit Namen wie DeepSeek oder
-# Claude richtig ankommen. Fast gleich geschriebene Wörter werden nach der Spracherkennung angeglichen
-# (fuzzy, Schwelle wie bei Handy: kleiner = strenger), und das Sprachmodell bekommt die Liste mit.
+# Claude richtig ankommen. Drei Stufen: Parakeet schreibt ein angefangenes Fachwort lieber zu Ende
+# (speech_recognition, wie Handy), fast gleich geschriebene Wörter werden danach angeglichen (fuzzy,
+# Schwelle wie bei Handy: kleiner = strenger), und das Sprachmodell bekommt die passenden Wörter mit.
 enabled = true
 # Leer = ~/Library/Application Support/voxprompt/Fachwoerter.txt
 file = ""
+speech_recognition = true
 fuzzy = true
 threshold = 0.18
 

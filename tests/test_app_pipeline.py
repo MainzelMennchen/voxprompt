@@ -283,7 +283,7 @@ def test_spracherkennung_kommt_aus_dem_eigenen_ordner(vox, monkeypatch, tmp_path
     monkeypatch.setattr(app_mod.output, "to_clipboard", lambda _t: None)
     monkeypatch.setattr(app_mod.modes, "process", lambda *a, **k: "ok")
 
-    def fake_transcribe(wav, model):
+    def fake_transcribe(wav, model, terms=None):
         seen["model"] = model
         return "ein satz"
 
