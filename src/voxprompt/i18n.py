@@ -22,6 +22,7 @@ TEXTS: dict[str, dict[str, str]] = {
     "menu.login": {"de": "Beim Anmelden starten", "en": "Start at Login"},
     "menu.update_source": {"de": "⬆︎ Version {version} ansehen", "en": "⬆︎ View Version {version}"},
     "menu.licenses": {"de": "Lizenzen …", "en": "Licenses …"},
+    "menu.glossary": {"de": "Fachwörter …", "en": "Custom Words …"},
     "menu.quit": {"de": "Beenden", "en": "Quit"},
 
     # --- Sprache ---

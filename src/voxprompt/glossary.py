@@ -1,0 +1,182 @@
+"""Fachwörter des Sprechers (eigene Wortliste), damit Namen wie DeepSeek oder Claude richtig ankommen.
+
+Zwei Stufen:
+1. `apply_fuzzy`: nach der Spracherkennung werden Wörter und Wortgruppen (bis 3 Wörter), die einem Fachwort
+   in Schreibweise und Klang sehr ähneln, ersetzt („DeepSeag“ → DeepSeek, „Open Router“ → OpenRouter,
+   „Quen“ → Qwen). Nach dem Vorbild von Handy: normierte Levenshtein-Distanz, Soundex als Klang-Bonus,
+   Längen-Sperre, Schwelle 0,18; strenger als Handy höchstens jeder vierte Buchstabe anders, damit normale
+   Wörter wie „Cloud“ stehen bleiben (das entscheidet E4B aus dem Zusammenhang). Fachwörter unter 4 Buchstaben werden nur in der Schreibweise angeglichen
+   („mlx“ → MLX), nie unscharf.
+2. `system_suffix`: die Liste wird an den Systemprompt von E4B gehängt. Das Modell ist darauf trainiert
+   (voxprompt-e4b-data, scripts/gen_glossar.py, GLOSSAR_SUFFIX byte-gleich): ein falsch gehörtes Fachwort
+   richtig schreiben, wenn es gemeint ist („Cloud“ → Claude, wenn von der KI die Rede ist), ein normales Wort
+   stehen lassen und nichts einfügen, was nicht gemeint ist.
+
+Die Liste ist eine Textdatei, ein Fachwort pro Zeile, „#“ leitet einen Kommentar ein.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import threading
+import unicodedata
+
+DEFAULT_FILE = os.path.expanduser("~/Library/Application Support/voxprompt/Fachwoerter.txt")
+DEFAULT_THRESHOLD = 0.18
+MAX_TERMS = 200          # mehr würde den Systemprompt aufblähen
+MAX_NGRAM = 3
+MIN_FUZZY_LEN = 4
+
+# Byte-gleich mit voxprompt-e4b-data/scripts/gen_glossar.py (GLOSSAR_SUFFIX): das Modell erwartet genau
+# diesen Text.
+SUFFIX = ("\n\nFachwörter des Sprechers: {terms}. Die Spracherkennung schreibt sie manchmal falsch, nach dem "
+          "Klang. Ist eines davon gemeint, schreibe es genau so. Ein normales Wort, das nur ähnlich klingt, "
+          "bleibt stehen, und ein Fachwort, das nicht gemeint ist, fügst du nicht ein.")
+
+TEMPLATE = """# Fachwörter für VoxPrompt: ein Wort oder Name pro Zeile, genau so geschrieben, wie es erscheinen soll.
+# Die Spracherkennung hört solche Namen oft falsch („Deep Seq“, „Cloud“). VoxPrompt gleicht ähnliche
+# Wörter an und gibt die Liste dem Sprachmodell mit. Zeilen mit # werden ignoriert.
+# Beispiele (das # entfernen, um sie zu nutzen):
+# DeepSeek
+# Claude
+# OpenRouter
+"""
+
+_cache_lock = threading.Lock()
+_cache: dict[str, tuple[float, list[str]]] = {}
+
+
+def load(path: str = DEFAULT_FILE) -> list[str]:
+    """Liest die Liste (gecacht nach Änderungszeit). Fehlt die Datei: leere Liste."""
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return []
+    with _cache_lock:
+        hit = _cache.get(path)
+        if hit and hit[0] == mtime:
+            return hit[1]
+    terms: list[str] = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            t = line.split("#", 1)[0].strip()
+            if t and t not in terms:
+                terms.append(t)
+    terms = terms[:MAX_TERMS]
+    with _cache_lock:
+        _cache[path] = (mtime, terms)
+    return terms
+
+
+def ensure_file(path: str = DEFAULT_FILE) -> str:
+    """Legt die Datei mit Erklärung an, falls sie fehlt, und gibt den Pfad zurück."""
+    if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(TEMPLATE)
+    return path
+
+
+def system_suffix(terms: list[str]) -> str:
+    return SUFFIX.format(terms=", ".join(terms)) if terms else ""
+
+
+# --- unscharfer Abgleich -------------------------------------------------------------------------
+
+def _fold(s: str) -> str:
+    """Kleinbuchstaben ohne Akzente und ohne Nicht-Buchstaben/Ziffern („Open-Router“ → „openrouter“)."""
+    s = unicodedata.normalize("NFKD", s.lower().replace("ß", "ss"))
+    return "".join(c for c in s if c.isalnum() and not unicodedata.combining(c))
+
+
+def _levenshtein(a: str, b: str) -> int:
+    if len(a) < len(b):
+        a, b = b, a
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+_SOUNDEX = {c: d for d, letters in {"1": "bfpv", "2": "cgjkqsxz", "3": "dt", "4": "l", "5": "mn", "6": "r"}.items()
+            for c in letters}
+
+
+def _soundex(s: str) -> str:
+    s = "".join(c for c in s if "a" <= c <= "z")
+    if not s:
+        return ""
+    out, last = s[0].upper(), _SOUNDEX.get(s[0], "")
+    for c in s[1:]:
+        code = _SOUNDEX.get(c, "")
+        if code and code != last:
+            out += code
+        if c not in "hw":
+            last = code
+    return (out + "000")[:4]
+
+
+MAX_RAW = 0.25   # höchstens jeder vierte Buchstabe anders, auch bei gleichem Klang („Cloud“ ≠ „Claude“)
+
+
+def _score(cand: str, term: str) -> float:
+    """0 = gleich, 1 = ganz anders (normierte Levenshtein-Distanz, Klang-Bonus durch Soundex)."""
+    if cand == term:
+        return 0.0
+    if cand.startswith(term) and len(cand) - len(term) <= 3:
+        return 1.0   # gebeugte Form eines richtig geschriebenen Fachworts („Parakeets“), nicht anfassen
+    longer = max(len(cand), len(term))
+    if abs(len(cand) - len(term)) > max(longer // 4, 2):
+        return 1.0
+    score = _levenshtein(cand, term) / longer
+    if score > MAX_RAW:
+        return 1.0
+    if _soundex(cand) and _soundex(cand) == _soundex(term):
+        score *= 0.3
+    return score
+
+
+_TOKEN = re.compile(r"\S+")
+_EDGE = re.compile(r"^(\W*)(.*?)(\W*)$", re.S)
+
+
+def apply_fuzzy(text: str, terms: list[str], threshold: float = DEFAULT_THRESHOLD) -> tuple[str, list[tuple[str, str]]]:
+    """Ersetzt Wörter/Wortgruppen, die einem Fachwort sehr ähneln. Gibt (Text, [(alt, neu), …]) zurück."""
+    if not terms or not text:
+        return text, []
+    folded = [(t, _fold(t)) for t in terms if _fold(t)]
+    tokens = [(m.start(), m.end()) for m in _TOKEN.finditer(text)]
+    out, changes, i, pos = [], [], 0, 0
+    while i < len(tokens):
+        best = None   # (score, n, term)
+        for n in range(min(MAX_NGRAM, len(tokens) - i), 0, -1):
+            start, end = tokens[i][0], tokens[i + n - 1][1]
+            lead, core, trail = _EDGE.match(text[start:end]).groups()
+            cand = _fold(core)
+            if not cand or (n > 1 and not re.fullmatch(r"[\w\s\-'’]+", core)):
+                continue
+            for term, ft in folded:
+                if len(ft) < MIN_FUZZY_LEN or len(cand) < MIN_FUZZY_LEN:
+                    s = 0.0 if cand == ft and n == 1 else 1.0
+                else:
+                    s = _score(cand, ft)
+                if s < threshold and (best is None or s < best[0] or (s == best[0] and n > best[1])):
+                    best = (s, n, term, lead, core, trail)
+        if best is None:
+            i += 1
+            continue
+        _, n, term, lead, core, trail = best
+        start, end = tokens[i][0], tokens[i + n - 1][1]
+        if core != term:
+            out.append(text[pos:start] + lead + term + trail)
+            changes.append((core, term))
+        else:
+            out.append(text[pos:end])
+        pos = end
+        i += n
+    out.append(text[pos:])
+    return "".join(out), changes

@@ -164,6 +164,16 @@ min_speech_ms = 200
 # bliebe das rote Icon stehen und nichts würde verarbeitet. 0 = aus.
 max_recording_seconds = 120
 
+[glossary]
+# Fachwörter: eigene Liste (ein Wort pro Zeile, Menü „Fachwörter …“), damit Namen wie DeepSeek oder
+# Claude richtig ankommen. Fast gleich geschriebene Wörter werden nach der Spracherkennung angeglichen
+# (fuzzy, Schwelle wie bei Handy: kleiner = strenger), und das Sprachmodell bekommt die Liste mit.
+enabled = true
+# Leer = ~/Library/Application Support/voxprompt/Fachwoerter.txt
+file = ""
+fuzzy = true
+threshold = 0.18
+
 [output]
 # Wenn true: Ergebnis zusätzlich per simuliertem Cmd+V einfügen (Schritt 7).
 # Braucht die macOS-Berechtigung "Bedienungshilfen".

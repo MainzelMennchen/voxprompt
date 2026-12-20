@@ -93,6 +93,8 @@ LONG_WORDS = 25
 _E4B_SETS = {"e4b": _E4B_PROMPTS, "e4b-v22": _E4B_V22_PROMPTS, "e4b-v24": _E4B_V24_PROMPTS,
              "e4b-v3c": _E4B_V3C_PROMPTS}
 PROMPT_SETS = ("default", *_E4B_SETS)
+# Prompt-Sätze, deren Modell mit Fachwortliste im Systemprompt trainiert ist (glossary.SUFFIX).
+GLOSSARY_SETS = {"e4b-v3c"}
 
 
 @lru_cache(maxsize=None)
@@ -111,6 +113,7 @@ def process(
     model_override: str | None = None,
     request_overrides: dict | None = None,
     prompt_set: str = "default",
+    glossary: list[str] | None = None,
 ) -> str:
     """Wendet den gewählten Modus auf das Transkript an und gibt das Ergebnis zurück.
 
@@ -127,6 +130,7 @@ def process(
     prompt_set: "default" (prompts/cleanup*.md, prompt_builder.md), "e4b",
     "e4b-v22" oder "e4b-v24" (die Trainings-Prompts des jeweiligen Gemma-E4B-Finetunes, siehe _E4B_SETS),
     "e4b-v3c" (wie "e4b-v24", lange Prompt-Diktate mit dem Stil-C-Prompt, siehe _E4B_LONG).
+    glossary: Fachwörter des Sprechers; bei Prompt-Sätzen aus GLOSSARY_SETS an den Systemprompt gehängt.
     """
     if mode == Mode.RAW:
         return transcript
@@ -143,6 +147,10 @@ def process(
     else:
         prompt_name = _PROMPT_FILE[mode]
     system_prompt = load_prompt(prompt_name)
+    if glossary and prompt_set in GLOSSARY_SETS:
+        from voxprompt import glossary as _glossary
+
+        system_prompt += _glossary.system_suffix(glossary)
     return llm.complete(
         system_prompt, transcript, model=model_override, **(request_overrides or {})
     )

@@ -27,7 +27,7 @@ from pathlib import Path
 
 import rumps
 
-from voxprompt import __version__, applog, audio, context, datalog, dictlog, i18n, login_item, models, modes, notch, output, transcribe, updates
+from voxprompt import __version__, applog, audio, context, datalog, dictlog, glossary, i18n, login_item, models, modes, notch, output, transcribe, updates
 from voxprompt.audio import Recorder
 from voxprompt.hotkeys import HotkeyListener
 from voxprompt.llm import LLMError, create_llm
@@ -186,6 +186,13 @@ class VoxPromptApp(rumps.App):
         output_cfg = config.get("output", {})
         llm_cfg = config.get("llm", {})
         updates_cfg = config.get("updates", {})
+        glossary_cfg = config.get("glossary", {})
+        # Fachwörter (glossary.py): Liste in einer Textdatei, unscharfer Abgleich nach der Spracherkennung
+        # und Liste im Systemprompt von E4B.
+        self._glossary_enabled = bool(glossary_cfg.get("enabled", True))
+        self._glossary_file = os.path.expanduser(glossary_cfg.get("file") or glossary.DEFAULT_FILE)
+        self._glossary_fuzzy = bool(glossary_cfg.get("fuzzy", True))
+        self._glossary_threshold = float(glossary_cfg.get("threshold", glossary.DEFAULT_THRESHOLD))
 
         # Spracherkennung: Parakeet ("model"); ein alter Eintrag "whisper_model" wird ignoriert.
         self._asr_model = transcription.get("model", DEFAULT_ASR_MODEL)
@@ -377,9 +384,10 @@ class VoxPromptApp(rumps.App):
         menu = [self._language_items[l] for l in LANGUAGE_LABELS] + [None]
         if self._update_item is not None:
             menu.append(self._update_item)
+        self._glossary_item = rumps.MenuItem(self._t("menu.glossary"), callback=self._on_glossary)
         self._licenses_item = rumps.MenuItem(self._t("menu.licenses"), callback=self._on_licenses)
         self._quit_item = rumps.MenuItem(self._t("menu.quit"), callback=self._on_quit)
-        menu += [self._login_item, self._licenses_item, None, self._quit_item]
+        menu += [self._glossary_item, self._login_item, self._licenses_item, None, self._quit_item]
         self.menu = menu
         self._sync_login_item()
 
@@ -446,6 +454,22 @@ class VoxPromptApp(rumps.App):
             self._idle_timer.start()
         self._register_exit_hooks()
         super().run()
+
+    def _on_glossary(self, _sender=None) -> None:
+        """Öffnet die Fachwortliste in TextEdit (legt sie mit Erklärung an, falls sie fehlt)."""
+        try:
+            subprocess.Popen(["open", "-e", glossary.ensure_file(self._glossary_file)])
+        except OSError as exc:
+            self._notify(self._t("menu.glossary"), str(exc))
+
+    def _glossary_terms(self) -> list[str]:
+        if not self._glossary_enabled:
+            return []
+        try:
+            return glossary.load(self._glossary_file)
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"[voxprompt] Fachwortliste nicht lesbar: {exc}", flush=True)
+            return []
 
     def _on_licenses(self, _sender=None) -> None:
         """Zeigt die Lizenzen: im Bundle die THIRD_PARTY_NOTICES.txt, sonst die Lizenz im Repo."""
@@ -723,6 +747,7 @@ class VoxPromptApp(rumps.App):
                     model_override=self._mode_models.get(new_mode),
                     request_overrides=self._mode_request_overrides.get(new_mode),
                     prompt_set=self._prompt_set,
+                    glossary=self._glossary_terms(),
                 )
             except Exception as exc:
                 print(f"[voxprompt] Korrektur fehlgeschlagen: {exc}", flush=True)
@@ -784,6 +809,7 @@ class VoxPromptApp(rumps.App):
         # Feste Menütexte in der aktuellen Sprache (der Update-Eintrag folgt in
         # _sync_update_item, weil sein Text auch vom Update-Status abhängt).
         for item, key in ((self._login_item, "menu.login"),
+                          (self._glossary_item, "menu.glossary"),
                           (self._licenses_item, "menu.licenses"),
                           (self._quit_item, "menu.quit")):
             want = self._t(key)
@@ -1039,6 +1065,16 @@ class VoxPromptApp(rumps.App):
                 self._island_note("island.discarded")
                 return
 
+            # 3a. Fachwörter: fast gleich geschriebene Namen angleichen („Deepseq“ -> DeepSeek). Was nur
+            # ähnlich klingt („Cloud“), entscheidet E4B mit der Liste im Systemprompt.
+            terms = self._glossary_terms()
+            if terms and self._glossary_fuzzy:
+                fixed, changes = glossary.apply_fuzzy(raw, terms, self._glossary_threshold)
+                if changes:
+                    rec["glossary_changes"] = changes
+                    print(f"[voxprompt] Fachwörter angeglichen: {len(changes)}", flush=True)
+                    raw = fixed
+
             # 3b. Auto-Modus: Laya wählt Bereinigt oder Prompt (Ziel-App + Sprache + Text).
             auto_label = ""
             if mode == Mode.AUTO:
@@ -1073,6 +1109,7 @@ class VoxPromptApp(rumps.App):
                     model_override=model_for_mode,
                     request_overrides=self._mode_request_overrides.get(mode),
                     prompt_set=self._prompt_set,
+                    glossary=terms,
                 )
                 rec["status"] = "ok"
                 title = self._t("result.ready.title", auto=auto_label)
