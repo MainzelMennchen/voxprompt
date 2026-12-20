@@ -176,6 +176,9 @@ class Laya:
     """Lädt das MLX-Laya und beantwortet: ist dieses Diktat ein Prompt?"""
 
     def __init__(self, model_dir: str | Path, device: str = "cpu") -> None:
+        from voxprompt import mlxmem
+
+        mlxmem.limit_cache()
         from tokenizers import Tokenizer
 
         self.device = mx.cpu if device == "cpu" else mx.gpu

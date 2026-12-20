@@ -273,6 +273,10 @@ def _load_model(path: str):
     """mlx_lm.load für einen lokalen Modellordner, mit Adapter, wenn einer darin liegt."""
     from mlx_lm import load  # Import hier, damit der App-Start nicht wartet
 
+    from voxprompt import mlxmem
+
+    mlxmem.limit_cache()
+
     adapter = adapter_dir(path)
     if adapter is None:
         return load(path)

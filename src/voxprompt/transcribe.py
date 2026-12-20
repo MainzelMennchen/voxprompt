@@ -104,6 +104,10 @@ def _load_parakeet(model: str):
     from mlx.utils import tree_flatten, tree_unflatten
     from parakeet_mlx.utils import from_config
 
+    from voxprompt import mlxmem
+
+    mlxmem.limit_cache()
+
     if os.path.isdir(model):
         config_path = os.path.join(model, "config.json")
         weights = os.path.join(model, "model.safetensors")
