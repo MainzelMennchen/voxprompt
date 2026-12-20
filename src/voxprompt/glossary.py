@@ -17,8 +17,10 @@ Die Liste ist eine Textdatei, ein Fachwort pro Zeile, „#“ leitet einen Komme
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
+import tempfile
 import threading
 import unicodedata
 
@@ -203,3 +205,85 @@ def relevant_terms(text: str, terms: list[str]) -> list[str]:
                 out.append(term)
                 break
     return out
+
+
+# --- Speichern und Lernen aus Korrekturen ------------------------------------------------------------
+
+def save_text(path: str, text: str) -> None:
+    """Schreibt atomar: Leser sehen die alte oder die neue Datei, nie eine halbe."""
+    folder = os.path.dirname(path) or "."
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".Fachwoerter-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text if text.endswith("\n") or not text else text + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def add_terms(path: str, new_terms: list[str]) -> list[str]:
+    """Hängt Fachwörter an die Liste an (ohne Doppelte). Gibt die wirklich neuen zurück."""
+    ensure_file(path)
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    have = {t.casefold() for t in load(path)}
+    added = []
+    for t in new_terms:
+        t = " ".join(t.split())
+        if t and t.casefold() not in have:
+            have.add(t.casefold())
+            added.append(t)
+    if added:
+        save_text(path, text.rstrip("\n") + "\n" + "\n".join(added) + "\n")
+    return added
+
+
+_EDGE_PUNCT = "\"'„“”‚‘’«»()[]{}.,;:!?…"
+SUGGEST_MAX = 3
+
+
+def _looks_like_term(phrase: str) -> bool:
+    """Name/Fachwort statt normalem Wort: Großbuchstabe im Wort, Ziffer oder ganz groß („LoRA“, „E4B“, „MLX“)."""
+    letters = [c for c in phrase if c.isalpha()]
+    if not letters:
+        return False
+    word_inner_caps = any(w[1:] != w[1:].lower() for w in phrase.split() if len(w) > 1)
+    has_digit = any(c.isdigit() for c in phrase)
+    all_caps = len(letters) >= 2 and all(c.isupper() for c in letters)
+    return word_inner_caps or has_digit or all_caps
+
+
+def suggest_terms(before: str, after: str, existing: list[str]) -> list[tuple[str, bool]]:
+    """Fachwort-Vorschläge aus einer Korrektur: (Wort, vorausgewählt).
+
+    Ersetzte Stellen mit höchstens MAX_NGRAM Wörtern werden vorgeschlagen; vorausgewählt nur,
+    was wie ein Name aussieht. Ein normales Wort („Maus“ → „Haus“) erscheint, ist aber nicht
+    angehakt. Eingefügte Wörter nur, wenn sie wie ein Name aussehen.
+    """
+    clean = lambda w: w.strip(_EDGE_PUNCT)  # noqa: E731
+    a = [clean(w) for w in before.split()]
+    b = [clean(w) for w in after.split()]
+    have = {t.casefold() for t in existing}
+    out: list[tuple[str, bool]] = []
+    # Exakt verglichen: auch reine Groß/klein-Änderungen („deepseek“ → „DeepSeek“) zählen.
+    ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+    for op, i1, i2, j1, j2 in ops:
+        if op not in ("replace", "insert") or not 0 < j2 - j1 <= MAX_NGRAM:
+            continue
+        if op == "replace" and i2 - i1 > MAX_NGRAM:
+            continue
+        phrase = " ".join(w for w in b[j1:j2] if w)
+        if len(phrase) < 2 or not any(c.isalpha() for c in phrase) or phrase.casefold() in have:
+            continue
+        term_like = _looks_like_term(phrase)
+        if op == "insert" and not term_like:
+            continue
+        if any(phrase == p for p, _ in out):
+            continue
+        out.append((phrase, term_like))
+    return out[:SUGGEST_MAX]

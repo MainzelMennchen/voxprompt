@@ -27,7 +27,7 @@ from pathlib import Path
 
 import rumps
 
-from voxprompt import __version__, applog, audio, context, datalog, dictlog, glossary, i18n, login_item, models, modes, notch, output, transcribe, updates
+from voxprompt import __version__, applog, audio, context, datalog, dictlog, glossary, i18n, live, login_item, models, modes, notch, output, transcribe, updates
 from voxprompt.audio import Recorder
 from voxprompt.hotkeys import HotkeyListener
 from voxprompt.llm import LLMError, create_llm
@@ -205,6 +205,17 @@ class VoxPromptApp(rumps.App):
             audio_cfg.get("max_recording_seconds", DEFAULT_MAX_RECORDING_SECONDS)
         )
         self._auto_paste = bool(output_cfg.get("auto_paste", False))
+        # Prüffenster nach jedem Diktat (review_window.py): korrigieren, mit ↩ einfügen, als richtig
+        # speichern, Fachwörter lernen. Live-Text: die Notch zeigt beim Sprechen das bisher Erkannte.
+        # Ohne Eintrag aus (wie früher); config.toml und packaging/config.toml schalten beides ein.
+        self._review = bool(output_cfg.get("review", False))
+        self._live_text = bool(output_cfg.get("live_text", False))
+        self._review_lock = threading.Lock()
+        self._review_pending: dict | None = None   # wartet auf den Main-Thread
+        self._review_close = False                 # neues Diktat: offenes Prüffenster schließen
+        self._review_win = None
+        self._review_info: dict | None = None
+        self._front_pid: int | None = None         # App, in die eingefügt wird
         # Statusanzeige an der Notch (sichtbar auch bei ausgeblendeter Menüleiste).
         # Das Fenster entsteht erst im UI-Timer (Main-Thread); False = abgeschaltet.
         self._island_model = notch.IslandModel()
@@ -412,6 +423,11 @@ class VoxPromptApp(rumps.App):
         combos.setdefault("<cmd>+v", self._on_paste_key)
 
         self._recorder = Recorder()
+        self._live = live.LiveTranscriber(
+            self._recorder,
+            lambda a: transcribe.transcribe_array(a, model=models.local_path(self._asr_model)),
+            busy=lambda: self._processing,
+        )
         # Zähler statt Flag: bei zwei kurz aufeinanderfolgenden Diktaten würde der
         # zuerst fertige Worker sonst das Icon auf "idle" zurücksetzen, obwohl der
         # zweite noch läuft.
@@ -768,7 +784,7 @@ class VoxPromptApp(rumps.App):
                 return
             print(f"[voxprompt] Korrektur: {last['mode'].value} -> {new_mode.value}", flush=True)
             self._deliver(final, self._t("correct.done.title", label=self._mode_label(new_mode)),
-                          new_mode)
+                          new_mode, rec_id=last["id"])
             self._dictlog.write({
                 "type": "correction",
                 "ref": last["id"],
@@ -939,15 +955,22 @@ class VoxPromptApp(rumps.App):
             return
         # Ziel-App merken, solange sie noch vorne ist (Signal für Laya).
         self._recording_app = context.frontmost_app() if self._mode == Mode.AUTO else None
+        self._front_pid = _frontmost_pid()
+        with self._review_lock:
+            if self._review_win is not None or self._review_pending is not None:
+                self._review_close = True   # neues Diktat: altes Prüffenster wie „Abbrechen“
         try:
             self._recorder.start()
             print("[voxprompt] Aufnahme läuft …", flush=True)
+            if self._live_text and self._island is not False:
+                self._live.start()
         except Exception as exc:
             self._notify(self._t("rec.error.title"), str(exc))
             print(f"[voxprompt] Aufnahme-Start fehlgeschlagen: {exc}", flush=True)
 
     def _stop_recording(self) -> None:
         self._begin_processing()  # Sofort UI auf Processing schalten (kein Idle-Flash)
+        self._live.stop()         # vor der eigentlichen Erkennung: Parakeet nie von zwei Threads
         try:
             wav_path = self._recorder.stop()
         except Exception as exc:
@@ -1157,7 +1180,7 @@ class VoxPromptApp(rumps.App):
             rec["output"] = final
 
             # 5. Ausgabe.
-            self._deliver(final, title, mode, kind)
+            self._deliver(final, title, mode, kind, rec_id=rec_id)
             if mode in (Mode.CLEANUP, Mode.PROMPT):
                 self._last = {
                     "id": rec_id, "transcript": raw, "language": language,
@@ -1173,14 +1196,21 @@ class VoxPromptApp(rumps.App):
             with contextlib.suppress(OSError):
                 os.unlink(wav_path)
 
-    def _deliver(self, text: str, title: str, mode: Mode, kind: str = "done") -> None:
-        """Text in die Zwischenablage; optional Auto-Paste; Notification.
+    def _deliver(self, text: str, title: str, mode: Mode, kind: str = "done",
+                 rec_id: str | None = None) -> None:
+        """Text in die Zwischenablage; optional Prüffenster oder Auto-Paste; Notification.
 
         kind: "done" (Haken an der Notch) oder "raw" (Rohtext, LLM ausgefallen).
         """
-        output.to_clipboard(text)
+        output.to_clipboard(text)  # auch mit Prüffenster: so geht nie etwas verloren
         print(f"[voxprompt] Ergebnis ({mode.value}) in Zwischenablage: {applog.text_for_log(text)}",
               flush=True)
+        if self._review:
+            with self._review_lock:
+                self._review_pending = {"text": text, "title": title, "mode": mode, "kind": kind,
+                                        "id": rec_id, "pid": self._front_pid}
+                self._review_close = False
+            return
         self._island_model.result(
             kind, time.monotonic(),
             self._t("island.raw_ready" if kind == "raw" else "island.ready"), "⌘V",
@@ -1196,6 +1226,83 @@ class VoxPromptApp(rumps.App):
                              self._t("autopaste.failed.msg", error=exc))
         preview = text if len(text) <= 80 else text[:77] + "…"
         self._notify(title, preview)
+
+    # --- Prüffenster (Main-Thread, aus _refresh_ui) ---
+
+    def _service_review(self) -> None:
+        with self._review_lock:
+            close, self._review_close = self._review_close, False
+            pending, self._review_pending = self._review_pending, None
+        if (close or pending) and self._review_win is not None:
+            self._review_win.close()   # ruft _review_done(None, []) auf
+        if pending is None or close:
+            if pending is not None:    # während der Aufnahme fertig geworden: wie bisher ⌘V
+                self._show_ready(pending)
+            return
+        try:
+            from voxprompt import review_window
+
+            orig = pending["text"]
+            win = review_window.ReviewWindow(
+                orig,
+                header=self._t("review.header", mode=self._mode_label(pending["mode"])),
+                hint=self._t("review.hint"),
+                suggest_label=self._t("review.suggest"),
+                on_done=self._review_done,
+                suggest=lambda t: glossary.suggest_terms(orig, t, self._glossary_terms()),
+            )
+            self._review_info = pending
+            self._review_win = win
+            win.show()
+        except Exception as exc:  # Fenster geht nicht: wie bisher, Text liegt in der Zwischenablage
+            print(f"[voxprompt] Prüffenster nicht verfügbar: {exc}", flush=True)
+            self._review_win = None
+            self._show_ready(pending)
+
+    def _show_ready(self, info: dict) -> None:
+        """Hinweis „Text bereit · ⌘V“ an der Notch (Text liegt schon in der Zwischenablage)."""
+        self._island_model.result(
+            info["kind"], time.monotonic(),
+            self._t("island.raw_ready" if info["kind"] == "raw" else "island.ready"), "⌘V")
+
+    def _review_done(self, text: str | None, terms: list[str]) -> None:
+        """Prüffenster geschlossen: text = übernommene Fassung, None = abgebrochen."""
+        info, self._review_info, self._review_win = self._review_info, None, None
+        if info is None:
+            return
+        _refocus(info.get("pid"))
+        if not text:
+            self._show_ready(info)   # ursprüngliches Ergebnis liegt in der Zwischenablage
+            return
+        orig = info["text"]
+        output.to_clipboard(text)
+        added: list[str] = []
+        if terms:
+            try:
+                added = glossary.add_terms(self._glossary_file, terms)
+                if added:
+                    print(f"[voxprompt] Fachwörter gelernt: {len(added)}", flush=True)
+            except OSError as exc:
+                self._notify(self._t("menu.glossary"), str(exc))
+        if info.get("id"):
+            self._dictlog.write({
+                "type": "review", "ref": info["id"], "mode": info["mode"].value,
+                "changed": text != orig, "output": orig, "edited": text, "glossary_added": added,
+            })
+            last = self._last
+            if last is not None and last.get("id") == info["id"]:
+                self._last = dict(last, output=text)
+        self._island_model.result(info["kind"], time.monotonic(), self._t("island.ready"), "⌘V")
+
+        def paste_later() -> None:
+            time.sleep(0.15)   # Fenster weg, Fokus zurück
+            try:
+                output.paste()
+                self._island_model.pasted(time.monotonic())
+            except Exception as exc:
+                print(f"[voxprompt] Einfügen fehlgeschlagen: {exc}", flush=True)
+
+        threading.Thread(target=paste_later, daemon=True).start()
 
     def _island_note(self, key: str) -> None:
         """Kurzer Hinweis an der Notch, wenn ein Diktat nichts ergeben hat (i18n-Schlüssel)."""
@@ -1224,6 +1331,7 @@ class VoxPromptApp(rumps.App):
             rec_seconds=self._recorder.recording_seconds,
             rec_title=self._t("island.recording"),
             phase=phase.value if phase else ("transcribing" if self._processing else None),
+            live_text=self._live.text if self._recorder.is_recording else "",
         )
         try:
             self._island.render(state)
@@ -1398,6 +1506,7 @@ class VoxPromptApp(rumps.App):
             self.icon = want_icon
             self.title = desired
 
+        self._service_review()
         self._render_island()
         self._sync_language_menu()
         self._sync_update_item()
@@ -1429,6 +1538,30 @@ class VoxPromptApp(rumps.App):
             except Exception:
                 # Dev-Betrieb ohne App-Bundle: Notifications sind dort nicht möglich.
                 print(f"[voxprompt] ({title}) {message}", flush=True)
+
+
+def _frontmost_pid() -> int | None:
+    try:
+        from AppKit import NSWorkspace
+
+        app = NSWorkspace.sharedWorkspace().frontmostApplication()
+        return int(app.processIdentifier()) if app is not None else None
+    except Exception:
+        return None
+
+
+def _refocus(pid: int | None) -> None:
+    """Hat sich die App doch nach vorn geschoben, die vorige wieder aktivieren (fürs Einfügen)."""
+    try:
+        from AppKit import NSApp, NSRunningApplication
+
+        if pid is None or not NSApp.isActive():
+            return
+        other = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if other is not None:
+            other.activateWithOptions_(0)
+    except Exception:
+        pass
 
 
 def main() -> None:

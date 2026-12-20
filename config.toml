@@ -186,6 +186,11 @@ auto_paste = false
 # (Vollbild, Terminal). Klappt bei Aufnahme kurz auf, zeigt die Verarbeitung und
 # einen Haken, wenn der Text bereit ist; ⌘V blendet sie aus.
 notch = true
+# Live-Text: beim Sprechen zeigt die Notch die zuletzt erkannten Worte (nur Anzeige).
+live_text = true
+# Prüffenster nach jedem Diktat: Ergebnis korrigieren, mit ↩ einfügen (esc = nur Zwischenablage).
+# Korrekturen landen im Diktat-Protokoll (falls an), geänderte Namen werden als Fachwort vorgeschlagen.
+review = true
 
 [updates]
 # Update-Hinweis (kein Self-Update): neuester Versions-Tag (v0.3.0) im GitHub-Repo

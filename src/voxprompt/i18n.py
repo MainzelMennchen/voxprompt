@@ -24,6 +24,10 @@ TEXTS: dict[str, dict[str, str]] = {
     "menu.licenses": {"de": "Lizenzen …", "en": "Licenses …"},
     "menu.glossary": {"de": "Fachwörter …", "en": "Custom Words …"},
     "glossary.window.title": {"de": "Fachwörter", "en": "Custom Words"},
+    "review.header": {"de": "{mode} · prüfen", "en": "{mode} · review"},
+    "review.hint": {"de": "↩ einfügen   ⇧↩ neue Zeile   esc abbrechen",
+                    "en": "↩ insert   ⇧↩ new line   esc cancel"},
+    "review.suggest": {"de": "Als Fachwort merken:", "en": "Add as custom word:"},
     "glossary.window.hint": {
         "de": "Ein Wort oder Name pro Zeile, genau so geschrieben, wie es erscheinen soll. "
               "Zeilen mit # zählen nicht. Wird beim Tippen automatisch gespeichert und gilt ab dem nächsten Diktat.",

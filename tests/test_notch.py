@@ -389,3 +389,26 @@ def test_nach_aufwachen_neu_aufbauen_aber_nicht_mitten_in_der_anzeige(
     v._processing_phase = None
     v._refresh_ui(None)  # eingeklappt: jetzt neu
     assert v._island is None
+
+
+def test_live_text_klappt_die_anzeige_auf() -> None:
+    m = IslandModel()
+    s = m.state(0.0, recording=True, rec_seconds=3.0, live_text="hallo welt")
+    assert (s.kind, s.expanded, s.text, s.detail) == ("recording", True, "hallo welt", "0:03")
+    s = m.state(5.0, recording=True, rec_seconds=5.0)
+    assert (s.expanded, s.text) == (False, "")   # nach der Einblendung ohne Live-Text kompakt
+
+
+def test_live_form_ist_die_groesste() -> None:
+    screen = Rect(0, 0, 1512, 982)
+    for r in (island_rects(screen, 185, 32), island_rects(screen, 0, 0, bar_h=24)):
+        assert r["live"].h > r["expanded"].h and r["live"].w >= r["expanded"].w
+        assert r["live"].y + r["live"].h == 982
+
+
+def test_pruefen_haelt_den_hinweis_zurueck_bis_zum_abschluss(vox, monkeypatch, tmp_path) -> None:
+    v = vox({"review": True})
+    _pipeline(monkeypatch)
+    v._process(_wav(tmp_path), Mode.CLEANUP, "de")
+    assert v._review_pending["text"] == "Ein Satz zum Testen."
+    assert v._island_model.state(app_mod.time.monotonic(), recording=False).kind == "hidden"

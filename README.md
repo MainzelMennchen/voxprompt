@@ -198,6 +198,21 @@ LLM modes the server must be running (`[llm] llm_endpoint` in [config.toml](conf
 copying via ⌘V into the focused field. Additionally needs the macOS permission
 **Accessibility** for the starting process.
 
+### Review window and live text
+
+While you speak, the notch expands and shows the last words recognized so far (`[output] live_text`).
+Parakeet recognizes the last 20 seconds about every 0.7 s on the side; this is display only, the result
+is recognized again from the whole recording as before.
+
+After every dictation a small review window appears below the notch (`[output] review`). The result is
+already in the clipboard. **↩** pastes the (corrected) version into the app you dictated into,
+**⇧↩** starts a new line, **esc** closes it and leaves the original in the clipboard (⌘V). A new recording
+closes an open window like esc. If you changed a name, the window offers it as a custom word below
+("Claude", "DeepSeek"); checked words go into the list on ↩. Words that look like names (DeepSeek, E4B, MLX)
+are checked by default, ordinary words are not. With the dictation log on, the corrected version is saved
+as correct (`type: review`), for the next training round. Nothing is watched outside the window.
+Pasting with ↩ needs the **Accessibility** permission, like auto-paste; without it the text stays in the clipboard.
+
 ## Personal settings
 
 The built app reads its config from the bundle; changes there would be gone after the

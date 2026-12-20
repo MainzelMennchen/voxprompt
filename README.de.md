@@ -200,6 +200,22 @@ LLM-Modi muss der Server laufen (`[llm] llm_endpoint` in [config.toml](config.to
 Kopieren direkt per ⌘V ins fokussierte Feld ein. Braucht zusätzlich die macOS-Freigabe
 **Bedienungshilfen (Accessibility)** für den startenden Prozess.
 
+### Prüffenster und Live-Text
+
+Beim Sprechen klappt die Notch auf und zeigt die zuletzt erkannten Worte (`[output] live_text`).
+Parakeet erkennt dafür nebenher etwa alle 0,7 s die letzten 20 Sekunden; das ist nur Anzeige, das
+Ergebnis wird wie bisher aus der ganzen Aufnahme erkannt.
+
+Nach jedem Diktat erscheint unter der Notch ein kleines Prüffenster (`[output] review`). Das Ergebnis
+liegt schon in der Zwischenablage. **↩** fügt die (korrigierte) Fassung in die App ein, in die du diktiert
+hast, **⇧↩** macht eine neue Zeile, **esc** schließt es, das Original bleibt in der Zwischenablage (⌘V).
+Eine neue Aufnahme schließt ein offenes Fenster wie esc. Hast du einen Namen geändert, schlägt das
+Fenster ihn unten als Fachwort vor („Claude“, „DeepSeek“); angehakte kommen mit ↩ in die Liste. Was wie
+ein Name aussieht (DeepSeek, E4B, MLX), ist vorausgewählt, normale Wörter nicht. Mit eingeschaltetem
+Diktat-Protokoll wird die korrigierte Fassung als richtig gespeichert (`type: review`), für die nächste
+Trainingsrunde. Außerhalb des Fensters wird nichts beobachtet. Einfügen mit ↩ braucht wie Auto-Paste die
+Freigabe **Bedienungshilfen**; ohne sie bleibt der Text in der Zwischenablage.
+
 ## Persönliche Einstellungen
 
 Die gebaute App liest ihre Config aus dem Bundle; Änderungen dort wären nach dem

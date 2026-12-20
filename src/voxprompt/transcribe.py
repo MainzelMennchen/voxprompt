@@ -118,6 +118,9 @@ def _load_parakeet(model: str):
     m.load_weights(weights)
     params = [(k, v.astype(mx.bfloat16)) for k, v in tree_flatten(m.parameters())]
     m.update(tree_unflatten(params))
+    # Gleich auswerten: MLX bindet noch nicht berechnete Arrays an den Thread, der sie angelegt
+    # hat. Der Live-Text erkennt in einem anderen Thread als das Diktat („no Stream(gpu, 0)“).
+    mx.eval(m.parameters())
     return m
 
 
@@ -150,10 +153,14 @@ def transcribe(wav_path: str, model: str = DEFAULT_MODEL, terms: list[str] | Non
     Hugging-Face-Repo-ID. Die Sprache erkennt Parakeet selbst. `terms`: Fachwörter, die
     Parakeet lieber zu Ende schreibt (phrase_boost.py); nur bei TDT-Modellen.
     """
+    return transcribe_array(_load_audio(wav_path), model=model, terms=terms)
+
+
+def transcribe_array(audio: np.ndarray, model: str = DEFAULT_MODEL, terms: list[str] | None = None) -> str:
+    """Wie transcribe(), aber für ein float32-mono-Array mit 16 kHz (Live-Text)."""
     import mlx.core as mx
     from parakeet_mlx.audio import get_logmel
 
-    audio = _load_audio(wav_path)
     m = _get_model(model)
     if len(audio) < m.preprocessor_config.hop_length:
         return ""

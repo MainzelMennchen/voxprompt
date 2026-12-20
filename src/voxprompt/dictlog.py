@@ -12,6 +12,9 @@ Eine Zeile pro Ereignis (append-only, Schema in `SCHEMA`):
 - type "correction": Laya lag falsch, das Diktat wurde im anderen Modus neu
   erzeugt (Kürzel, Standard ⌃⌥K). `ref` zeigt auf die id des Diktats.
 - type "flag": das Ergebnis war schlecht (Kürzel, Standard ⌃⌥F). `ref` wie oben.
+- type "review": im Prüffenster übernommen. `output` = Ergebnis des Modells, `edited` = die
+  eingefügte Fassung (von Hand korrigiert, wenn `changed`), `glossary_added` = dabei gelernte
+  Fachwörter. `ref` wie oben. Eine übernommene Fassung gilt als geprüft richtig.
 
 Für Laya zählt pro Diktat die LETZTE Entscheidung: die ursprüngliche, falls nicht
 korrigiert, sonst das `to` der letzten Korrektur.

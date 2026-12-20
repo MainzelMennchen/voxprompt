@@ -181,6 +181,23 @@ class Recorder:
         sf.write(tmp.name, audio, self.sample_rate, subtype="PCM_16")
         return tmp.name
 
+    def snapshot(self, max_seconds: float) -> np.ndarray | None:
+        """Die letzten `max_seconds` der laufenden Aufnahme als float32-mono (für den Live-Text)."""
+        with self._lock:
+            if not self._recording or not self._frames:
+                return None
+            need = int(max_seconds * self.sample_rate)
+            parts, have = [], 0
+            for chunk in reversed(self._frames):
+                parts.append(chunk)
+                have += len(chunk)
+                if have >= need:
+                    break
+        audio = np.concatenate(parts[::-1], axis=0)[-need:]
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+        return np.ascontiguousarray(audio, dtype=np.float32)
+
     @property
     def is_recording(self) -> bool:
         """Ob gerade aufgenommen wird."""

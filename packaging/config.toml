@@ -90,6 +90,11 @@ threshold = 0.18
 auto_paste = false
 # Statusanzeige an der Notch (Aufnahme, Verarbeitung, Haken bei "Text bereit").
 notch = true
+# Live-Text: beim Sprechen zeigt die Notch die zuletzt erkannten Worte (nur Anzeige).
+live_text = true
+# Prüffenster nach jedem Diktat: Ergebnis korrigieren, mit ↩ einfügen (esc = nur Zwischenablage).
+# Korrekturen landen im Diktat-Protokoll (falls an), geänderte Namen werden als Fachwort vorgeschlagen.
+review = true
 
 [updates]
 # Update-Hinweis (kein Self-Update), Quelle je nach Art der App:

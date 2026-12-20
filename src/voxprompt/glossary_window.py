@@ -10,31 +10,34 @@ Nur auf dem Main-Thread aufrufen (Menü-Callback).
 
 from __future__ import annotations
 
-import os
-import tempfile
 import time
+
+from voxprompt.glossary import save_text  # noqa: F401  (für Aufrufer und Tests)
 
 SAVE_DELAY_S = 0.6
 
 _classes: dict = {}
 _open: dict[str, object] = {}   # Pfad -> Controller (hält Fenster und Delegate am Leben)
 
+# Ein Menüleisten-Programm hat kein Bearbeiten-Menü, also auch kein ⌘C/⌘V/⌘Z: selbst verteilen.
+_EDIT_ACTIONS = {"x": "cut:", "c": "copy:", "v": "paste:", "a": "selectAll:", "z": "undo:"}
 
-def save_text(path: str, text: str) -> None:
-    """Schreibt atomar: Leser sehen die alte oder die neue Datei, nie eine halbe."""
-    folder = os.path.dirname(path) or "."
-    os.makedirs(folder, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".Fachwoerter-", suffix=".tmp", dir=folder)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text if text.endswith("\n") or not text else text + "\n")
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+
+def edit_key_equivalent(window, event) -> bool:
+    """⌘X/C/V/A/Z, ⇧⌘Z und ⌘W für ein Fenster ohne Bearbeiten-Menü. True, wenn behandelt."""
+    import AppKit
+
+    flags = event.modifierFlags() & AppKit.NSEventModifierFlagDeviceIndependentFlagsMask
+    if not flags & AppKit.NSEventModifierFlagCommand:
+        return False
+    key = (event.charactersIgnoringModifiers() or "").lower()
+    if key == "z" and flags & AppKit.NSEventModifierFlagShift:
+        return bool(AppKit.NSApp.sendAction_to_from_("redo:", None, window))
+    if key == "w":
+        window.performClose_(window)
+        return True
+    action = _EDIT_ACTIONS.get(key)
+    return bool(action and AppKit.NSApp.sendAction_to_from_(action, None, window))
 
 
 def _make_classes():
@@ -45,21 +48,9 @@ def _make_classes():
     from Foundation import NSObject
 
     class VoxGlossaryWindow(AppKit.NSWindow):
-        # Ein Menüleisten-Programm hat kein Bearbeiten-Menü, also auch kein ⌘C/⌘V/⌘Z: selbst verteilen.
-        _ACTIONS = {"x": "cut:", "c": "copy:", "v": "paste:", "a": "selectAll:", "z": "undo:"}
-
         def performKeyEquivalent_(self, event):
-            flags = event.modifierFlags() & AppKit.NSEventModifierFlagDeviceIndependentFlagsMask
-            key = (event.charactersIgnoringModifiers() or "").lower()
-            if flags & AppKit.NSEventModifierFlagCommand:
-                if key == "z" and flags & AppKit.NSEventModifierFlagShift:
-                    return AppKit.NSApp.sendAction_to_from_("redo:", None, self)
-                if key == "w":
-                    self.performClose_(self)
-                    return True
-                action = self._ACTIONS.get(key)
-                if action:
-                    return AppKit.NSApp.sendAction_to_from_(action, None, self)
+            if edit_key_equivalent(self, event):
+                return True
             return objc.super(VoxGlossaryWindow, self).performKeyEquivalent_(event)
 
     class VoxGlossaryDelegate(NSObject):
