@@ -1,7 +1,7 @@
 """Tests für den Auto-Modus: Laya (MLX), Ziel-App/Sprache (context.py), App-Verdrahtung.
 
 Der Abgleich mit dem PyTorch-Original läuft nur, wenn das exportierte Modell lokal
-liegt (voxprompt-laya-data/models/voxprompt_laya_mlx mit reference.jsonl).
+liegt (voxprompt-laya-data/models/voxprompt_laya_v2c_mlx mit reference.jsonl).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from voxprompt.modes import Mode
 
 LAYA_DIR = Path(os.environ.get(
     "VOXPROMPT_LAYA_DIR",
-    "~/dev/voxprompt-laya-data/models/voxprompt_laya_mlx",
+    "~/dev/voxprompt-laya-data/models/voxprompt_laya_v2c_mlx",
 )).expanduser()
 
 
