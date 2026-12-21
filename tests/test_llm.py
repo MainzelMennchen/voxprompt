@@ -286,3 +286,81 @@ def test_adapter_pruefung_erkennt_fremde_gewichte(tmp_path) -> None:
     mx.save_safetensors(str(tmp_path / "adapters.safetensors"), {"other.lora_a": mx.zeros((4, 4))})
     with pytest.raises(RuntimeError, match="passt nicht"):
         llm_mod._check_adapter_applied(model, str(tmp_path))
+
+
+def _adapter(dir_, weights, rank=8):
+    import json
+
+    import mlx.core as mx
+
+    dir_.mkdir(parents=True)
+    (dir_ / "adapter_config.json").write_text(json.dumps(
+        {"fine_tune_type": "lora", "num_layers": 16, "lora_parameters": {"rank": rank, "scale": 20.0}}))
+    mx.save_safetensors(str(dir_ / "adapters.safetensors"), weights)
+
+
+def test_inprocess_tauscht_den_adapter_im_geladenen_modell(tmp_path) -> None:
+    """Bearbeiten-Adapter: nur die LoRA-Gewichte wechseln, Grundmodell bleibt; danach zurück."""
+    import mlx.core as mx
+    import mlx.nn as nn
+    import pytest
+
+    from voxprompt import llm as llm_mod
+
+    class Tiny(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.proj = nn.Linear(2, 2)
+
+    _adapter(tmp_path / "adapter", {"proj.weight": mx.ones((2, 2))})
+    _adapter(tmp_path / "edit_adapter", {"proj.weight": mx.full((2, 2), 7.0)})
+    _adapter(tmp_path / "anders", {"proj.weight": mx.ones((2, 2))}, rank=16)
+    _adapter(tmp_path / "fremd", {"x.lora_a": mx.ones((2, 2))})
+
+    llm = llm_mod.InProcessLLM("m")
+    llm._model, llm._model_dir, llm._active_adapter = Tiny(), str(tmp_path), "adapter"
+    llm._ensure_adapter("edit_adapter")
+    assert llm._active_adapter == "edit_adapter" and llm._model.proj.weight.tolist() == [[7.0, 7.0]] * 2
+    llm._ensure_adapter(None)                       # zurück zum mitgelieferten Adapter
+    assert llm._active_adapter == "adapter" and llm._model.proj.weight.tolist() == [[1.0, 1.0]] * 2
+    with pytest.raises(RuntimeError, match="andere Form"):
+        llm._ensure_adapter("anders")
+    with pytest.raises(RuntimeError, match="andere Gewichte"):
+        llm._ensure_adapter("fremd")
+    with pytest.raises(FileNotFoundError):
+        llm._ensure_adapter("fehlt")
+    assert llm._active_adapter == "adapter"
+    llm.close()
+    assert llm._active_adapter is None and llm._adapter_weights == {}
+
+
+def test_inprocess_complete_mit_adapter_und_zurueck(monkeypatch) -> None:
+    """complete(adapter=…) wechselt vor der Antwort; der nächste Aufruf ohne Adapter wechselt zurück."""
+    import mlx_lm
+
+    from voxprompt import llm as llm_mod
+
+    class FakeTokenizer:
+        def apply_chat_template(self, messages, **kwargs) -> str:
+            return "P"
+
+    monkeypatch.setattr(mlx_lm, "load", lambda *a, **k: (object(), FakeTokenizer()))
+    monkeypatch.setattr(mlx_lm, "generate", lambda *a, **k: "antwort")
+    monkeypatch.setattr(llm_mod, "_cached_path", lambda m: m)
+    llm = llm_mod.InProcessLLM("m")
+    seen: list = []
+    monkeypatch.setattr(llm, "_ensure_adapter", lambda name: (seen.append(name),
+                        setattr(llm, "_active_adapter", name or "adapter")))
+    assert llm.complete("s", "u", adapter="edit_adapter") == "antwort"
+    assert llm.complete("s", "u") == "antwort"
+    assert llm.complete("s", "u") == "antwort"     # schon zurück: kein weiterer Wechsel
+    assert seen == ["edit_adapter", None]
+
+
+def test_endpoint_backend_kann_keinen_adapter() -> None:
+    import pytest
+
+    from voxprompt.llm import LLMClient, LLMError
+
+    with pytest.raises(LLMError, match="In-Process"):
+        LLMClient("http://127.0.0.1:1/v1", "m").complete("s", "u", adapter="edit_adapter")

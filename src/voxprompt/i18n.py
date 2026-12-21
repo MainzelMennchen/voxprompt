@@ -187,9 +187,18 @@ TEXTS: dict[str, dict[str, str]] = {
     "mode.raw": {"de": "Roh", "en": "Raw"},
     "mode.cleanup": {"de": "Bereinigt", "en": "Cleaned up"},
     "mode.prompt": {"de": "Prompt", "en": "Prompt"},
+    "mode.edit": {"de": "Bearbeitet", "en": "Edited"},
+
+    # --- Bearbeiten (Leertaste halten bei markiertem Text) ---
+    "edit.ready.title": {"de": "Bearbeitet – ersetzen mit ⌘V",
+                         "en": "Edited – replace with ⌘V"},
+    "edit.failed.title": {"de": "Bearbeiten fehlgeschlagen", "en": "Editing Failed"},
+    "edit.failed.msg": {"de": "{error} (der markierte Text bleibt unverändert)",
+                        "en": "{error} (the selected text stays unchanged)"},
 
     # --- Notch-Anzeige (kurz, passt in die Form) ---
     "island.recording": {"de": "Aufnahme", "en": "Recording"},
+    "island.recording_edit": {"de": "Anweisung", "en": "Instruction"},
     "island.ready": {"de": "Text bereit", "en": "Text ready"},
     "island.raw_ready": {"de": "Rohtext bereit", "en": "Raw text ready"},
     "island.no_speech": {"de": "Keine Sprache erkannt", "en": "No speech detected"},

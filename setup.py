@@ -83,6 +83,8 @@ PACKAGES = [
     "httpx", "httpcore", "h11", "anyio", "sniffio", "cffi",
     # Login-Item (SMAppService); lazy importiert -> sicherheitshalber explizit.
     "ServiceManagement",
+    # Bearbeiten-Modus: markierten Text über die Bedienungshilfen lesen (context.selected_text).
+    "ApplicationServices", "HIServices",
     # WICHTIG: native Begleit-Dylibs von soundfile/sounddevice stecken in diesen
     # _data-Paketen (libsndfile / libportaudio). Sie MÜSSEN entpackt werden — aus
     # einer .zip lässt sich keine .dylib dlopen-en. soundfile/sounddevice finden die

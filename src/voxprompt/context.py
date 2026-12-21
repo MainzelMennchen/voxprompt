@@ -16,6 +16,7 @@ Browser-URL (Claude/ChatGPT/Gmail) auf 92 %. Deshalb:
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -149,6 +150,57 @@ def frontmost_app() -> FrontApp | None:
         if app is None:
             return None
         return FrontApp(str(app.localizedName() or ""), str(app.bundleIdentifier() or ""))
+    except Exception:
+        return None
+
+
+# Höchstwartezeit für Fragen an die Vordergrund-App über die Bedienungshilfen (Sekunden). Läuft im
+# Tastatur-Event-Tap bei jedem Druck auf die Leertaste, muss also kurz bleiben.
+AX_TIMEOUT_S = 0.08
+
+
+def accessibility_trusted() -> bool:
+    """True, wenn die App die Berechtigung „Bedienungshilfen“ hat (nötig, um Tasten abzufangen)."""
+    try:
+        import ApplicationServices as AX
+
+        return bool(AX.AXIsProcessTrusted())
+    except Exception:
+        return False
+
+
+def selected_text(timeout: float = AX_TIMEOUT_S) -> str | None:
+    """Markierter Text im fokussierten, bearbeitbaren Textfeld der Vordergrund-App, sonst None.
+
+    Über die Bedienungshilfen (AXSelectedText). Nur bearbeitbare Felder zählen, denn das Ergebnis ersetzt
+    die Markierung; markierter Text auf einer Webseite oder in einem PDF startet nichts. Apps, die ihre
+    Markierung nicht über die Bedienungshilfen melden (manche Electron-Apps), liefern None. Die eigene App
+    (Prüffenster) ist ausgenommen.
+    """
+    try:
+        from AppKit import NSWorkspace
+
+        front = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if front is None or int(front.processIdentifier()) == os.getpid():
+            return None
+        import ApplicationServices as AX
+
+        app = AX.AXUIElementCreateApplication(int(front.processIdentifier()))
+        AX.AXUIElementSetMessagingTimeout(app, timeout)
+        err, el = AX.AXUIElementCopyAttributeValue(app, AX.kAXFocusedUIElementAttribute, None)
+        if err or el is None:
+            return None
+        AX.AXUIElementSetMessagingTimeout(el, timeout)
+        err, text = AX.AXUIElementCopyAttributeValue(el, AX.kAXSelectedTextAttribute, None)
+        if err or not text or not str(text).strip():
+            return None
+        editable = False
+        for attr in (AX.kAXSelectedTextAttribute, AX.kAXValueAttribute):
+            err, settable = AX.AXUIElementIsAttributeSettable(el, attr, None)
+            if not err and settable:
+                editable = True
+                break
+        return str(text) if editable else None
     except Exception:
         return None
 

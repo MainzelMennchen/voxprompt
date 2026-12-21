@@ -13,8 +13,10 @@ das gemeinsame `LLMBackend`-Protokoll und merkt nichts vom konkreten Backend.
 from __future__ import annotations
 
 import gc
+import json
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -69,6 +71,7 @@ class LLMBackend(Protocol):
         max_tokens: int | None = None,
         timeout: float | None = None,
         reasoning_effort: str | None = None,
+        adapter: str | None = None,
     ) -> str: ...
 
     def close(self) -> None: ...
@@ -133,6 +136,7 @@ class LLMClient:
         max_tokens: int | None = None,
         timeout: float | None = None,
         reasoning_effort: str | None = None,
+        adapter: str | None = None,
     ) -> str:
         """Schickt System- + User-Message und gibt den Antworttext zurück.
 
@@ -150,7 +154,11 @@ class LLMClient:
 
         Wirft bei jedem Problem (Endpoint nicht erreichbar, Timeout, HTTP-Fehler,
         unerwartete Antwort) ein LLMError mit klarer Meldung — kein stiller Absturz.
+
+        `adapter` (Bearbeiten-Modus) geht nur in-process: ein Server kann den Adapter nicht wechseln.
         """
+        if adapter:
+            raise LLMError("Bearbeiten braucht das In-Process-Sprachmodell (llm_backend = \"inprocess\").")
         payload = {
             "model": model or self.model,
             "messages": [
@@ -269,6 +277,15 @@ def _check_adapter_applied(model, adapter: str) -> None:
                            f"({len(missing)} von {len(adapter_keys)} Gewichten fehlen, z. B. {missing[:2]})")
 
 
+def _adapter_shape(adapter: str) -> tuple:
+    """Was zwei Adapter gemeinsam haben müssen, damit man sie im geladenen Modell tauschen kann."""
+    with open(os.path.join(adapter, "adapter_config.json"), encoding="utf-8") as f:
+        cfg = json.load(f)
+    lora = cfg.get("lora_parameters") or {}
+    return (cfg.get("fine_tune_type", "lora"), cfg.get("num_layers"), lora.get("rank"), lora.get("scale"),
+            tuple(sorted(lora.get("keys") or ())))
+
+
 def _load_model(path: str):
     """mlx_lm.load für einen lokalen Modellordner, mit Adapter, wenn einer darin liegt."""
     from mlx_lm import load  # Import hier, damit der App-Start nicht wartet
@@ -307,6 +324,14 @@ class InProcessLLM:
         self._model = None
         self._tokenizer = None
         self._loaded_id: str | None = None
+        self._model_dir: str | None = None
+        # Adapterwechsel (Bearbeiten-Modus): welcher Adapter-Unterordner gerade im Modell steckt, und die
+        # schon gelesenen Adaptergewichte (je ~26 MB). Das Grundmodell bleibt beim Wechsel geladen.
+        self._active_adapter: str | None = None
+        self._adapter_weights: dict[str, dict] = {}
+        # Ein Modell, ein Rechenauftrag zur Zeit: sonst könnte ein Adapterwechsel mitten in eine
+        # laufende Antwort fallen.
+        self._lock = threading.RLock()
 
     @classmethod
     def from_config(cls, config: dict) -> "InProcessLLM":
@@ -333,14 +358,51 @@ class InProcessLLM:
                 flush=True,
             )
             self._unload()
-        self._model, self._tokenizer = _load_model(_cached_path(model_id))
+        path = _cached_path(model_id)
+        self._model, self._tokenizer = _load_model(path)
         self._loaded_id = model_id
+        self._model_dir = path
+        self._active_adapter = ADAPTER_SUBDIR if adapter_dir(path) else None
+
+    def _ensure_adapter(self, name: str | None) -> None:
+        """Stellt sicher, dass der Adapter `name` (Unterordner des Modells) im Modell steckt.
+
+        None = der mitgelieferte Adapter ("adapter", Bereinigen/Prompt). Gewechselt werden nur die kleinen
+        LoRA-Gewichte (~1 ms); beide Adapter müssen dieselbe Form haben (Rang, Schichten, Skalierung).
+        """
+        want = name or ADAPTER_SUBDIR
+        if want == self._active_adapter:
+            return
+        base = adapter_dir(self._model_dir or "")
+        if base is None:
+            raise RuntimeError("Das Modell hat keinen getrennten Adapter (adapter/), ein Wechsel geht nicht")
+        path = os.path.join(self._model_dir, want)
+        if not os.path.isfile(os.path.join(path, "adapters.safetensors")):
+            raise FileNotFoundError(f"Adapter fehlt: {path}")
+        if want != ADAPTER_SUBDIR and _adapter_shape(path) != _adapter_shape(base):
+            raise RuntimeError(f"Adapter {want} passt nicht zum Adapter des Modells (andere Form)")
+        import mlx.core as mx
+
+        weights = self._adapter_weights.get(want)
+        if weights is None:
+            weights = mx.load(os.path.join(path, "adapters.safetensors"))
+            base_keys = set(mx.load(os.path.join(base, "adapters.safetensors")).keys())
+            if set(weights) != base_keys:
+                raise RuntimeError(f"Adapter {want} hat andere Gewichte als der Adapter des Modells")
+            self._adapter_weights[want] = weights
+        self._model.load_weights(list(weights.items()), strict=False)
+        mx.eval(self._model.parameters())
+        print(f"[voxprompt] Adapter: {self._active_adapter} -> {want}", flush=True)
+        self._active_adapter = want
 
     def _unload(self) -> None:
         """Gibt das aktuell geladene Modell frei (inkl. Metal-Buffer)."""
         self._model = None
         self._tokenizer = None
         self._loaded_id = None
+        self._model_dir = None
+        self._active_adapter = None
+        self._adapter_weights = {}
         gc.collect()
         try:
             import mlx.core as mx
@@ -359,6 +421,7 @@ class InProcessLLM:
         max_tokens: int | None = None,
         timeout: float | None = None,
         reasoning_effort: str | None = None,
+        adapter: str | None = None,
     ) -> str:
         """Erzeugt die Antwort lokal über mlx_lm — identische Semantik wie LLMClient.
 
@@ -369,11 +432,21 @@ class InProcessLLM:
         `reasoning_effort` geht (falls gesetzt) als Chat-Template-Argument mit —
         hier greift zusätzlich `enable_thinking=false`, weil mlx_lm das Template
         selbst rendert. `timeout` wird ignoriert (synchrone Generierung).
+        `adapter`: Unterordner eines anderen Adapters (Bearbeiten-Modus, modes.EDIT_ADAPTER); ohne Angabe
+        läuft der mitgelieferte Adapter. Gewechselt wird im geladenen Modell, ohne neu zu laden.
         """
+        with self._lock:
+            return self._complete(system_prompt, user_text, model=model, temperature=temperature,
+                                  max_tokens=max_tokens, reasoning_effort=reasoning_effort, adapter=adapter)
+
+    def _complete(self, system_prompt: str, user_text: str, *, model, temperature, max_tokens,
+                  reasoning_effort, adapter) -> str:
         from mlx_lm import generate
 
         try:
             self._ensure_loaded(model or self.model_id)
+            if adapter or self._active_adapter not in (None, ADAPTER_SUBDIR):
+                self._ensure_adapter(adapter)
             messages = [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_text},
@@ -431,14 +504,16 @@ class InProcessLLM:
 
         True, wenn eins geladen war.
         """
-        if self._model is None:
-            return False
-        self._unload()
-        return True
+        with self._lock:
+            if self._model is None:
+                return False
+            self._unload()
+            return True
 
     def close(self) -> None:
         """Gibt das geladene Modell frei (für die nächste Session neu laden)."""
-        self._unload()
+        with self._lock:
+            self._unload()
 
 
 def create_llm(config: dict, backend: str | None = None) -> LLMBackend:

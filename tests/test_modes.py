@@ -209,3 +209,38 @@ def test_default_prompt_satz_bleibt_unveraendert() -> None:
     llm = FakeLLM("ok")
     process(Mode.CLEANUP, "x", llm, language="en")
     assert llm.calls[0][0] == load_prompt("cleanup_en")
+
+
+# --- Bearbeiten-Modus (markierter Text + gesprochene Anweisung, eigener Adapter) ---
+
+
+def test_edit_nutzt_trainingsformat_und_den_bearbeiten_adapter() -> None:
+    from pathlib import Path
+
+    from voxprompt.modes import EDIT_ADAPTER, edit
+
+    llm = FakeLLM("Sehr geehrte Frau Weber, …")
+    out = edit("hey anna, passt dir morgen?", "Mach das bitte förmlicher.", llm, language="de")
+    assert out == "Sehr geehrte Frau Weber, …"
+    system, user, _model = llm.calls[0]
+    assert system == load_prompt("e4b_edit_de")
+    # Anweisung kleingeschrieben wie im Training (rohe Spracherkennung), Tag der Sprache
+    assert user == "<text>\nhey anna, passt dir morgen?\n</text>\n<anweisung>mach das bitte förmlicher.</anweisung>"
+    assert llm.kwargs[0]["adapter"] == EDIT_ADAPTER == "edit_adapter"
+    assert llm.kwargs[0]["max_tokens"] >= 200
+    # byte-genau wie die Trainings-Prompts im Datenrepo (falls vorhanden)
+    data = Path.home() / "dev/voxprompt-e4b-data/prompts/edit/e4b_edit_de.txt"
+    if data.exists():
+        assert system == data.read_text(encoding="utf-8").strip()
+
+
+def test_edit_englisch_nutzt_instruction_tag() -> None:
+    from voxprompt.modes import edit
+
+    llm = FakeLLM("ok")
+    edit("Text", "shorter", llm, language="en", model_override="m")
+    system, user, model = llm.calls[0]
+    assert system == load_prompt("e4b_edit_en") and model == "m"
+    assert user.endswith("<instruction>shorter</instruction>")
+    edit("Text", "kürzer", llm, language="fr")             # unbekannt -> Deutsch
+    assert llm.calls[1][1].endswith("<anweisung>kürzer</anweisung>")

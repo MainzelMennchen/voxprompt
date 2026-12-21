@@ -75,6 +75,9 @@ system_prompts = "e4b-v3c"
 # Training und Eval schickt, hier KEIN enable_thinking=false (gilt nur in-process;
 # disable_thinking weiter unten bleibt für das endpoint-Backend wirksam).
 inprocess_disable_thinking = false
+# Bearbeiten (Leertaste halten bei markiertem Text): eigener Adapter im Ordner des Prompt-Modells,
+# getauscht im geladenen Modell (~1 ms, kein zweites Modell im Speicher). Leer = Bearbeiten aus.
+edit_adapter = "edit_adapter"
 # Request-Parameter für den Prompt-Modus. temperature = 1.0 ist der Wert, den das
 # Modell selbst empfiehlt: die GGUF-Metadaten führen general.sampling.temp = 1.0
 # (dazu top_p 0.95, top_k 20), und Unsloth Desktop hat für dieses Modell ebenfalls
@@ -153,6 +156,11 @@ lang_en = "<ctrl>+<alt>+e"
 correct_last = "<ctrl>+<alt>+k"
 # Letztes Ergebnis war schlecht (z. B. Zahl falsch, etwas dazuerfunden): nur markieren.
 flag_last = "<ctrl>+<alt>+f"
+# Bearbeiten: in einem Textfeld Text markieren, Leertaste gedrückt halten, Anweisung sprechen
+# („mach das förmlicher“), loslassen -> der markierte Text wird umgeschrieben. Kurz drücken tippt
+# weiter ein Leerzeichen. Braucht die Berechtigung „Bedienungshilfen“. false = aus.
+edit_hold = true
+edit_hold_seconds = 0.35
 
 [audio]
 # Sprachaktivitätserkennung (VAD) vor der Transkription, gegen Geistertext bei Stille.

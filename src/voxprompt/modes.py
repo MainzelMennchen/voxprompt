@@ -6,6 +6,9 @@
             (prompts/prompt_builder.md).
 - auto    : Laya (laya.py) entscheidet pro Diktat zwischen cleanup und prompt.
             Wird in app.py aufgelöst, bevor process() läuft.
+- edit    : markierten Text nach einer gesprochenen Anweisung umschreiben (edit(), eigener
+            LoRA-Adapter, siehe EDIT_ADAPTER). Wird nicht von Laya gewählt, sondern mit der
+            gedrückt gehaltenen Leertaste bei markiertem Text gestartet.
 
 Lädt die System-Prompts aus prompts/ und dispatcht den Text über llm.complete().
 """
@@ -28,6 +31,7 @@ class Mode(str, Enum):
     RAW = "raw"
     CLEANUP = "cleanup"
     PROMPT = "prompt"
+    EDIT = "edit"
 
 
 class ProcessingPhase(str, Enum):
@@ -37,6 +41,7 @@ class ProcessingPhase(str, Enum):
     DECIDING = "deciding"       # auto mode: Laya wählt cleanup/prompt
     CLEANING = "cleaning"       # cleanup mode LLM
     PROMPTING = "prompting"     # prompt mode LLM
+    EDITING = "editing"         # edit mode LLM (markierter Text + Anweisung)
     RAW_DONE = "raw_done"       # raw mode (kein LLM)
 
 
@@ -153,4 +158,47 @@ def process(
         system_prompt += _glossary.system_suffix(glossary)
     return llm.complete(
         system_prompt, transcript, model=model_override, **(request_overrides or {})
+    )
+
+
+# Bearbeiten-Modus: Trainings-Prompts des Bearbeiten-Adapters (voxprompt-e4b-data/prompts/edit/, byte-genau,
+# auf HF unter prompts/edit/). Die Sprache des Prompts folgt der Sprache, in der man spricht (Oberfläche);
+# der markierte Text behält seine eigene Sprache.
+_EDIT_PROMPTS = {"de": "e4b_edit_de", "en": "e4b_edit_en"}
+_EDIT_TAGS = {"de": "anweisung", "en": "instruction"}
+# Unterordner des Modellordners mit dem Bearbeiten-Adapter (neben "adapter" = Bereinigen/Prompt).
+EDIT_ADAPTER = "edit_adapter"
+
+
+def edit_message(text: str, instruction: str, language: str = "de") -> str:
+    """User-Nachricht im Trainingsformat: <text>…</text> und die Anweisung im Tag der Sprache."""
+    tag = _EDIT_TAGS.get(language, "instruction")
+    return f"<text>\n{text}\n</text>\n<{tag}>{instruction}</{tag}>"
+
+
+def edit_max_tokens(text: str) -> int:
+    """Antwortbudget: etwa dreimal so viele Tokens wie Wörter im Text (Umformen kann verlängern)."""
+    return min(4000, int(len(text.split()) * 3) + 200)
+
+
+def edit(
+    text: str,
+    instruction: str,
+    llm: "LLMBackend",
+    *,
+    language: str = "de",
+    model_override: str | None = None,
+    adapter: str = EDIT_ADAPTER,
+) -> str:
+    """Schreibt den markierten `text` nach der gesprochenen `instruction` um (Bearbeiten-Adapter).
+
+    Läuft nur mit dem In-Process-Backend, das den Adapter im geladenen Modell wechseln kann
+    (llm.InProcessLLM, Parameter `adapter`). Ein LLMError wird durchgereicht.
+    """
+    lang = language if language in _EDIT_PROMPTS else "de"
+    system_prompt = load_prompt(_EDIT_PROMPTS[lang])
+    # Trainiert mit Anweisungen wie aus einer rohen Spracherkennung: fast immer kleingeschrieben.
+    return llm.complete(
+        system_prompt, edit_message(text, instruction.strip().lower(), lang), model=model_override,
+        max_tokens=edit_max_tokens(text), adapter=adapter,
     )

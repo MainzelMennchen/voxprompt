@@ -29,8 +29,8 @@ import rumps
 
 from voxprompt import __version__, applog, audio, context, datalog, dictlog, glossary, i18n, live, login_item, models, modes, notch, output, transcribe, updates
 from voxprompt.audio import Recorder
-from voxprompt.hotkeys import HotkeyListener
-from voxprompt.llm import LLMError, create_llm
+from voxprompt.hotkeys import DEFAULT_EDIT_HOLD_S, EditTrigger, HotkeyListener
+from voxprompt.llm import InProcessLLM, LLMError, create_llm
 from voxprompt.modes import Mode, ProcessingPhase
 from voxprompt.server import LLMServerManager, build_command
 
@@ -75,6 +75,7 @@ MODE_LABEL_KEYS: dict[Mode, str] = {
     Mode.RAW: "mode.raw",
     Mode.CLEANUP: "mode.cleanup",
     Mode.PROMPT: "mode.prompt",
+    Mode.EDIT: "mode.edit",
 }
 
 
@@ -255,6 +256,12 @@ class VoxPromptApp(rumps.App):
             Mode.PROMPT: (llm_cfg.get("prompt_model") or _default_model) or None,
             Mode.RAW: None,
         }
+
+        # Bearbeiten-Modus: Leertaste halten bei markiertem Text, gesprochene Anweisung, eigener Adapter
+        # (Unterordner des Prompt-Modells, getauscht im geladenen Modell). Leer = aus.
+        self._edit_adapter = (llm_cfg.get("edit_adapter", modes.EDIT_ADAPTER) or "").strip()
+        self._edit_text: str | None = None          # markierter Text der laufenden Bearbeiten-Aufnahme
+        self._edit_ready_at: tuple[float, bool] = (-1e9, False)   # (geprüft um, Adapter da)
 
         # Satz der System-Prompts: "default" (prompts/cleanup*.md, prompt_builder.md)
         # oder "e4b" / "e4b-v22" (Trainings-Prompts des Gemma-E4B-Finetunes, siehe modes.py).
@@ -440,6 +447,15 @@ class VoxPromptApp(rumps.App):
         self._notifications: queue.SimpleQueue = queue.SimpleQueue()
         if _user_config_error:
             self._notify(self._t("config.invalid.title"), _user_config_error)
+        # Bearbeiten: Leertaste bei markiertem Text halten (config [hotkeys] edit_hold, ohne Eintrag an).
+        edit_trigger = None
+        if self._edit_adapter and hotkeys.get("edit_hold", True):
+            edit_trigger = EditTrigger(
+                selection=self._edit_selection,
+                on_start=self._start_edit,
+                on_stop=self._stop_edit,
+                hold_s=float(hotkeys.get("edit_hold_seconds", DEFAULT_EDIT_HOLD_S)),
+            )
         self._listener = HotkeyListener(
             push_to_talk=hotkeys.get("push_to_talk", "<alt_r>"),
             on_press=self._start_recording,
@@ -447,6 +463,7 @@ class VoxPromptApp(rumps.App):
             mode=hotkeys.get("push_to_talk_mode", "hold"),
             combos=combos,
             on_tap_recovered=self._on_tap_recovered,
+            edit_trigger=edit_trigger,
         )
 
         # Icon-/Menü-Status main-thread-sicher aktualisieren: die Hotkey-Callbacks
@@ -982,6 +999,7 @@ class VoxPromptApp(rumps.App):
             print(f"[voxprompt] Aufnahme-Start fehlgeschlagen: {exc}", flush=True)
 
     def _stop_recording(self) -> None:
+        edit_text, self._edit_text = self._edit_text, None
         self._begin_processing()  # Sofort UI auf Processing schalten (kein Idle-Flash)
         self._live.stop()         # vor der eigentlichen Erkennung: Parakeet nie von zwei Threads
         try:
@@ -1003,14 +1021,53 @@ class VoxPromptApp(rumps.App):
         # Verarbeitung um, soll dieses Diktat trotzdem so fertig werden, wie es
         # aufgenommen wurde (sonst liefe es plötzlich gegen ein anderes Modell).
         mode, language, target_app = self._mode, self._language, self._recording_app
+        if edit_text:
+            mode = Mode.EDIT
         # Transkription ist langsam -> in eigenem Thread, damit der Hotkey-Worker
         # frei bleibt und das Icon "verarbeitet" anzeigen kann.
         threading.Thread(
             target=self._process,
             args=(wav_path, mode, language, target_app),
-            kwargs={"duration_s": self._recorder.last_duration},
+            kwargs={"duration_s": self._recorder.last_duration, "edit_text": edit_text},
             daemon=True,
         ).start()
+
+    # --- Bearbeiten: Leertaste halten bei markiertem Text ---
+
+    def _edit_available(self) -> bool:
+        """Bearbeiten-Adapter liegt im Ordner des Prompt-Modells (Ergebnis 30 s gemerkt)."""
+        now = time.monotonic()
+        at, ok = self._edit_ready_at
+        if now - at < 30.0:
+            return ok
+        ok = False
+        model = self._mode_models.get(Mode.PROMPT)
+        if self._models_ready and model and isinstance(self._mode_llms.get(Mode.PROMPT), InProcessLLM):
+            with contextlib.suppress(Exception):
+                path = os.path.join(models.local_path(model), self._edit_adapter)
+                ok = os.path.isfile(os.path.join(path, "adapters.safetensors"))
+        self._edit_ready_at = (now, ok)
+        return ok
+
+    def _edit_selection(self) -> str | None:
+        """Im Event-Tap bei jedem Druck auf die Leertaste: markierter Text, wenn Bearbeiten jetzt geht."""
+        if self._recorder.is_recording or self._processing or not self._edit_available():
+            return None
+        return context.selected_text()
+
+    def _start_edit(self, text: str) -> None:
+        """Leertaste lange genug gehalten (Hotkey-Worker): Aufnahme der Anweisung starten."""
+        if self._recorder.is_recording or self._processing:
+            return
+        self._edit_text = text
+        self._start_recording()
+        if not self._recorder.is_recording:
+            self._edit_text = None
+
+    def _stop_edit(self) -> None:
+        """Leertaste losgelassen (Hotkey-Worker): Aufnahme beenden, Text umschreiben."""
+        if self._recorder.is_recording and self._edit_text is not None:
+            self._stop_recording()
 
     def _on_tap_recovered(self) -> None:
         """Der Event-Tap wurde reaktiviert — evtl. hängende Aufnahme aufräumen.
@@ -1047,8 +1104,12 @@ class VoxPromptApp(rumps.App):
         language: str,
         target_app: "context.FrontApp | None" = None,
         duration_s: float | None = None,
+        edit_text: str | None = None,
     ) -> None:
         """Pipeline: VAD -> Transkription -> Halluzinations-Guard -> Laya -> Modus -> Ausgabe.
+
+        Bearbeiten (mode EDIT, `edit_text` = markierter Text): das Transkript ist die Anweisung; statt Laya
+        und Modus schreibt der Bearbeiten-Adapter den markierten Text um (_run_edit).
 
         Jede Stufe fängt ihre Fehler ab und meldet sie als Notification, statt die
         App abstürzen zu lassen. Die aktuelle Phase wird in _processing_phase gesetzt
@@ -1125,6 +1186,10 @@ class VoxPromptApp(rumps.App):
                     rec["glossary_changes"] = changes
                     print(f"[voxprompt] Fachwörter angeglichen: {len(changes)}", flush=True)
                     raw = fixed
+
+            if mode == Mode.EDIT and edit_text:
+                self._run_edit(rec, edit_text, raw, language, timings)
+                return
 
             # 3b. Auto-Modus: Laya wählt Bereinigt oder Prompt (Ziel-App + Sprache + Text).
             auto_label = ""
@@ -1208,6 +1273,31 @@ class VoxPromptApp(rumps.App):
             # Temporäre WAV wegräumen — sonst sammeln sie sich unbegrenzt in TMPDIR an.
             with contextlib.suppress(OSError):
                 os.unlink(wav_path)
+
+    def _run_edit(self, rec: dict, text: str, instruction: str, language: str,
+                  timings: dict[str, float]) -> None:
+        """Bearbeiten: markierten Text nach der Anweisung umschreiben und wie ein Diktat ausliefern.
+
+        Bei einem Fehler wird nichts eingefügt (die Anweisung darf die Markierung nie ersetzen).
+        """
+        rec.update(mode=Mode.EDIT.value, selection=text)
+        self._processing_phase = ProcessingPhase.EDITING
+        model = self._mode_models.get(Mode.PROMPT)
+        rec["llm"] = {"model": model, "adapter": self._edit_adapter}
+        t0 = time.monotonic()
+        try:
+            final = modes.edit(text, instruction, self._mode_llms.get(Mode.PROMPT, self._llm),
+                               language=language, model_override=model, adapter=self._edit_adapter)
+        except Exception as exc:
+            rec.update(status="llm_error", error=str(exc))
+            print(f"[voxprompt] Bearbeiten fehlgeschlagen: {exc}", flush=True)
+            self._notify(self._t("edit.failed.title"), self._t("edit.failed.msg", error=exc))
+            self._island_note("island.error")
+            return
+        timings["llm_s"] = round(time.monotonic() - t0, 2)
+        rec.update(status="ok", output=final)
+        print(f"[voxprompt] Bearbeitet ({len(text)} -> {len(final)} Zeichen)", flush=True)
+        self._deliver(final, self._t("edit.ready.title"), Mode.EDIT, rec_id=rec["id"])
 
     def _deliver(self, text: str, title: str, mode: Mode, kind: str = "done",
                  rec_id: str | None = None) -> None:
@@ -1379,7 +1469,8 @@ class VoxPromptApp(rumps.App):
             time.monotonic(),
             recording=self._recorder.is_recording,
             rec_seconds=self._recorder.recording_seconds,
-            rec_title=self._t("island.recording"),
+            rec_title=self._t("island.recording_edit" if self._edit_text is not None
+                              else "island.recording"),
             phase=phase.value if phase else ("transcribing" if self._processing else None),
             live_text=self._live.text if self._recorder.is_recording else "",
         )

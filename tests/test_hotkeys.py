@@ -122,3 +122,120 @@ def test_toggle_modus() -> None:
     hl._on_press(keyboard.Key.alt_r); hl._on_release(keyboard.Key.alt_r)  # -> start
     hl._on_press(keyboard.Key.alt_r); hl._on_release(keyboard.Key.alt_r)  # -> stop
     assert ev == ["start", "stop"]
+
+
+# --- Bearbeiten: Leertaste halten bei markiertem Text (EditTrigger) ---
+
+import Quartz as Q  # noqa: E402
+
+from voxprompt.hotkeys import SPACE_KEYCODE, EditTrigger  # noqa: E402
+
+
+class _Timer:
+    def __init__(self, seconds, fn) -> None:
+        self.seconds, self.fn, self.cancelled, self.daemon = seconds, fn, False, False
+
+    def start(self) -> None:
+        pass
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+
+def _key(code: int, down: bool, flags: int = 0, repeat: bool = False):
+    ev = Q.CGEventCreateKeyboardEvent(None, code, down)
+    Q.CGEventSetFlags(ev, flags)
+    if repeat:
+        Q.CGEventSetIntegerValueField(ev, Q.kCGKeyboardEventAutorepeat, 1)
+    return ev
+
+
+def _trigger(selection="markierter Text"):
+    posted, started, stopped, timers = [], [], [], []
+
+    def timer(seconds, fn):
+        timers.append(_Timer(seconds, fn))
+        return timers[-1]
+
+    trig = EditTrigger(lambda: selection, started.append, lambda: stopped.append(1),
+                       post=posted.append, timer_factory=timer)
+    return trig, posted, started, stopped, timers
+
+
+def _down(trig, code=SPACE_KEYCODE, **kw):
+    ev = _key(code, True, **kw)
+    return ev, trig.intercept(Q.kCGEventKeyDown, ev)
+
+
+def _up(trig, code=SPACE_KEYCODE):
+    ev = _key(code, False)
+    return ev, trig.intercept(Q.kCGEventKeyUp, ev)
+
+
+def _codes(posted):
+    return [(Q.CGEventGetIntegerValueField(e, Q.kCGKeyboardEventKeycode),
+             Q.CGEventGetType(e) == Q.kCGEventKeyDown) for e in posted]
+
+
+def test_ohne_markierung_bleibt_die_leertaste_unberuehrt() -> None:
+    trig, posted, started, _s, _t = _trigger(selection=None)
+    ev, out = _down(trig)
+    assert out is ev and trig.state == "idle"
+    ev, out = _up(trig)
+    assert out is ev and posted == [] and started == []
+
+
+def test_kurzer_druck_mit_markierung_tippt_ein_leerzeichen() -> None:
+    trig, posted, started, _s, timers = _trigger()
+    _ev, out = _down(trig)
+    assert out is None and trig.state == "pending"          # zurückgehalten, Haltezeit läuft
+    _ev, out = _up(trig)
+    assert out is None and trig.state == "idle" and timers[0].cancelled
+    assert _codes(posted) == [(SPACE_KEYCODE, True), (SPACE_KEYCODE, False)] and started == []
+    # nachgeschickte Leerzeichen sind markiert und gehen selbst durch den Tap
+    assert all(trig.intercept(Q.CGEventGetType(e), e) is e for e in posted)
+
+
+def test_halten_startet_die_aufnahme_mit_dem_markierten_text() -> None:
+    trig, posted, started, stopped, timers = _trigger()
+    _down(trig)
+    timers[0].fn()                                          # Haltezeit abgelaufen
+    assert trig.state == "active" and started == ["markierter Text"]
+    _ev, out = _down(trig, repeat=True)
+    assert out is None                                      # Auto-Repeat verschluckt
+    _ev, out = _up(trig)
+    assert out is None and stopped == [1] and trig.state == "idle" and posted == []
+
+
+def test_schnelles_tippen_behaelt_die_reihenfolge() -> None:
+    trig, posted, started, _s, _t = _trigger()
+    _down(trig)
+    _ev, out = _down(trig, code=13)                         # "w" vor dem Loslassen der Leertaste
+    assert out is None and trig.state == "idle"
+    assert _codes(posted) == [(SPACE_KEYCODE, True), (SPACE_KEYCODE, False), (13, True)]
+    _ev, out = _up(trig)                                    # Leertaste-Loslassen danach: normal durch
+    assert out is not None and started == []
+
+
+def test_leertaste_mit_sondertaste_geht_durch() -> None:
+    trig, posted, _st, _s, _t = _trigger()
+    for flag in (Q.kCGEventFlagMaskCommand, Q.kCGEventFlagMaskControl, Q.kCGEventFlagMaskShift):
+        ev, out = _down(trig, flags=flag)
+        assert out is ev and trig.state == "idle"
+    assert posted == []
+
+
+def test_reset_beendet_eine_laufende_bearbeitung() -> None:
+    trig, _p, _st, stopped, timers = _trigger()
+    _down(trig)
+    timers[0].fn()
+    trig.reset()
+    assert trig.state == "idle" and stopped == [1]
+
+
+def test_fehler_in_der_abfrage_verliert_keine_taste() -> None:
+    def boom():
+        raise RuntimeError("AX weg")
+    trig = EditTrigger(boom, lambda t: None, lambda: None, post=lambda e: None)
+    ev = _key(SPACE_KEYCODE, True)
+    assert trig.intercept(Q.kCGEventKeyDown, ev) is ev

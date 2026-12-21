@@ -21,18 +21,23 @@ llm_backend = "inprocess"
 # Modellwechsel zwischen den Modi. Alle drei Zeilen gleich lassen: zwei Fassungen desselben
 # Repos gleichzeitig verdrängen sich gegenseitig (models.py löscht ältere Fassungen).
 # v3c2 (2026-12-20): Stil C, englische Nachrichten, Fachwörter; braucht system_prompts = "e4b-v3c".
+# Commit 7dac895 (2026-12-21): gleicher v3c2-Adapter, dazu der Bearbeiten-Adapter in 4bit/edit_adapter.
+# Ohne Bearbeiten: "MainzelMennchen/voxprompt-e4b/4bit@4debda9dda63c989e8addaedcfd1e34d60627113".
 # Zurück auf V3 in 4 Bit: "MainzelMennchen/voxprompt-e4b/4bit@9c0b79ed6c17839bf26e6264ef3b9663c4a8eda5".
 # Zurück auf V3 in 8 Bit (~8 GB): "MainzelMennchen/voxprompt-e4b@f3105c7fa6320b4306ed50973056b80a7033cca2".
 # Wie in der Dev-config: greedy (keine prompt_temperature), es gilt max_tokens unten.
-llm_model = "MainzelMennchen/voxprompt-e4b/4bit@4debda9dda63c989e8addaedcfd1e34d60627113"
-cleanup_model = "MainzelMennchen/voxprompt-e4b/4bit@4debda9dda63c989e8addaedcfd1e34d60627113"
-prompt_model = "MainzelMennchen/voxprompt-e4b/4bit@4debda9dda63c989e8addaedcfd1e34d60627113"
+llm_model = "MainzelMennchen/voxprompt-e4b/4bit@7dac8956cedf79269e5006f91f970f3c3ba7cd43"
+cleanup_model = "MainzelMennchen/voxprompt-e4b/4bit@7dac8956cedf79269e5006f91f970f3c3ba7cd43"
+prompt_model = "MainzelMennchen/voxprompt-e4b/4bit@7dac8956cedf79269e5006f91f970f3c3ba7cd43"
 # Die Trainings-Prompts von v2.4/v2.5/v3, byte-genau (src/voxprompt/prompts/e4b_*).
 # "e4b-v3c" (2026-12-19): wie "e4b-v24", lange Prompt-Diktate (ab 25 Wörtern) in ganzen Sätzen, nichts
 # weggekürzt, Stichpunkte nur bei echten Aufzählungen. Zurück zum alten Stil: "e4b-v24".
 system_prompts = "e4b-v3c"
 # Trainiert mit dem Standard-Chat-Template, daher kein enable_thinking=false.
 inprocess_disable_thinking = false
+# Bearbeiten (Leertaste halten bei markiertem Text): eigener Adapter im Ordner des Prompt-Modells,
+# getauscht im geladenen Modell (~1 ms, kein zweites Modell im Speicher). Leer = Bearbeiten aus.
+edit_adapter = "edit_adapter"
 prompt_timeout_seconds = 30
 api_key = ""
 timeout_seconds = 120
@@ -61,6 +66,11 @@ lang_de = "<ctrl>+<alt>+d"
 lang_en = "<ctrl>+<alt>+e"
 correct_last = "<ctrl>+<alt>+k"
 flag_last = ""
+# Bearbeiten: in einem Textfeld Text markieren, Leertaste gedrückt halten, Anweisung sprechen
+# („mach das förmlicher“), loslassen -> der markierte Text wird umgeschrieben. Kurz drücken tippt
+# weiter ein Leerzeichen. Braucht die Berechtigung „Bedienungshilfen“. false = aus.
+edit_hold = true
+edit_hold_seconds = 0.35
 
 [audio]
 vad_aggressiveness = 2

@@ -23,7 +23,8 @@ def v(monkeypatch, tmp_path):
     pasted: list[int] = []
     monkeypatch.setattr(app_mod.output, "paste", lambda: pasted.append(1))
     monkeypatch.setattr(app_mod.threading, "Thread",
-                        lambda target, args=(), daemon=None, **k: type("T", (), {"start": lambda self: target(*args)})())
+                        lambda target, args=(), kwargs=None, daemon=None, **k: type(
+                            "T", (), {"start": lambda self: target(*args, **(kwargs or {}))})())
     monkeypatch.setattr(app_mod.time, "sleep", lambda _s: None)
     a = app_mod.VoxPromptApp()
     a._clip, a._pasted, a._log = clip, pasted, log
@@ -109,3 +110,85 @@ def test_cmd_k_fehler_gibt_das_fenster_wieder_frei(v, monkeypatch) -> None:
     v._review_switch()
     v._service_review()
     assert [c[0] for c in win.calls] == ["busy", "idle"] and v._review_info["mode"] == Mode.PROMPT
+
+
+# --- Bearbeiten: Leertaste halten bei markiertem Text ---
+
+
+class _FakeRecorder:
+    def __init__(self, wav) -> None:
+        self.wav, self.is_recording, self.last_duration, self.recording_seconds = wav, False, 2.0, 0.0
+
+    def start(self) -> None:
+        self.is_recording = True
+
+    def stop(self):
+        self.is_recording = False
+        return self.wav
+
+
+@pytest.fixture
+def ed(v, monkeypatch, tmp_path):
+    wav = tmp_path / "a.wav"
+    wav.write_bytes(b"x")
+    v._recorder = _FakeRecorder(str(wav))
+    v._live = type("L", (), {"start": lambda s: None, "stop": lambda s: None, "text": ""})()
+    monkeypatch.setattr(app_mod.audio, "contains_speech", lambda *a: True)
+    monkeypatch.setattr(app_mod.transcribe, "transcribe", lambda *a, **k: "Mach das bitte förmlicher.")
+    monkeypatch.setattr(app_mod.models, "local_path", lambda m: m)
+    monkeypatch.setattr(app_mod, "_frontmost_pid", lambda: 4242)
+    notes: list = []
+    monkeypatch.setattr(v, "_notify", lambda *a: notes.append(a))
+    v._notes = notes
+    v._last = None
+    return v
+
+
+def test_bearbeiten_schreibt_die_markierung_um_und_zeigt_das_pruffenster(ed, monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(app_mod.modes, "edit",
+                        lambda text, instr, llm, **k: calls.append((text, instr, k)) or "Sehr geehrte Frau Weber,")
+    ed._start_edit("hey anna,")
+    assert ed._recorder.is_recording and ed._edit_text == "hey anna,"
+    ed._stop_edit()
+    assert ed._edit_text is None and not ed._processing
+    text, instr, kw = calls[0]
+    assert (text, instr, kw["adapter"]) == ("hey anna,", "Mach das bitte förmlicher.", "edit_adapter")
+    assert ed._clip[-1] == "Sehr geehrte Frau Weber,"
+    pending = ed._review_pending
+    assert pending["mode"] == Mode.EDIT and pending["pid"] == 4242 and pending["text"] == "Sehr geehrte Frau Weber,"
+    rec = json.loads(ed._log.read_text(encoding="utf-8").splitlines()[-1])
+    assert (rec["mode"], rec["status"], rec["selection"], rec["transcript"]) == (
+        "edit", "ok", "hey anna,", "Mach das bitte förmlicher.")
+    assert rec["laya"] is None and ed._last is None        # kein Laya, keine ⌘K-Korrektur
+    # Prüffenster: ohne Moduswechsel-Knopf, Überschrift „Bearbeitet“
+    assert ed._mode_label(Mode.EDIT) == "Bearbeitet"
+
+
+def test_bearbeiten_fehler_fuegt_nichts_ein(ed, monkeypatch) -> None:
+    def boom(*_a, **_k):
+        raise app_mod.LLMError("Adapter fehlt")
+    monkeypatch.setattr(app_mod.modes, "edit", boom)
+    ed._start_edit("Text")
+    ed._stop_edit()
+    assert ed._clip == [] and ed._review_pending is None
+    assert ed._notes and "Bearbeiten fehlgeschlagen" in ed._notes[-1][0]
+    rec = json.loads(ed._log.read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["status"] == "llm_error" and rec["output"] is None
+
+
+def test_bearbeiten_nur_wenn_der_adapter_da_ist(ed, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(app_mod.context, "selected_text", lambda: "markiert")
+    assert ed._edit_selection() is None                    # Endpoint-Backend: kein Adapterwechsel
+    from voxprompt.llm import InProcessLLM
+
+    ed._mode_llms[Mode.PROMPT] = InProcessLLM("m")
+    ed._mode_models[Mode.PROMPT] = str(tmp_path)
+    ed._edit_ready_at = (-1e9, False)
+    assert ed._edit_selection() is None                    # Ordner ohne edit_adapter
+    (tmp_path / "edit_adapter").mkdir()
+    (tmp_path / "edit_adapter" / "adapters.safetensors").write_bytes(b"x")
+    ed._edit_ready_at = (-1e9, False)
+    assert ed._edit_selection() == "markiert"
+    ed._recorder.is_recording = True                       # läuft schon eine Aufnahme: nichts
+    assert ed._edit_selection() is None
