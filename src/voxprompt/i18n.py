@@ -28,6 +28,10 @@ TEXTS: dict[str, dict[str, str]] = {
     "review.hint": {"de": "↩ einfügen   ⇧↩ neue Zeile   esc abbrechen",
                     "en": "↩ insert   ⇧↩ new line   esc cancel"},
     "review.suggest": {"de": "Als Fachwort merken:", "en": "Add as custom word:"},
+    "review.switch.prompt": {"de": "↺ Als Prompt  ⌘K", "en": "↺ As prompt  ⌘K"},
+    "review.switch.cleanup": {"de": "↺ Nur bereinigen  ⌘K", "en": "↺ Clean up only  ⌘K"},
+    "review.switching.prompt": {"de": "Wird als Prompt neu erzeugt …", "en": "Regenerating as prompt …"},
+    "review.switching.cleanup": {"de": "Wird neu bereinigt …", "en": "Cleaning up again …"},
     "glossary.window.hint": {
         "de": "Ein Wort oder Name pro Zeile, genau so geschrieben, wie es erscheinen soll. "
               "Zeilen mit # zählen nicht. Wird beim Tippen automatisch gespeichert und gilt ab dem nächsten Diktat.",

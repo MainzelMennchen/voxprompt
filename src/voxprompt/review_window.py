@@ -6,6 +6,7 @@ Erscheint unter der Notch, sobald ein Diktat fertig ist ([output] review). Es ni
     ↩        übernehmen: die (korrigierte) Fassung wird eingefügt und als richtig gespeichert
     ⇧↩ / ⌥↩  neue Zeile
     esc      abbrechen: das ursprüngliche Ergebnis bleibt in der Zwischenablage (⌘V)
+    ⌘K       im anderen Modus neu erzeugen (Laya lag falsch); wird als Korrektur für Laya protokolliert
 
 Unten schlägt das Fenster Fachwörter aus der Korrektur vor (glossary.suggest_terms):
 angehakte kommen beim Übernehmen in die Liste.
@@ -45,6 +46,11 @@ def _make_classes():
             return rect
 
         def performKeyEquivalent_(self, event):
+            flags = event.modifierFlags() & AppKit.NSEventModifierFlagDeviceIndependentFlagsMask
+            if (flags & AppKit.NSEventModifierFlagCommand
+                    and (event.charactersIgnoringModifiers() or "").lower() == "k"):
+                self.ctrl.switch()
+                return True
             if edit_key_equivalent(self, event):
                 return True
             return objc.super(VoxReviewPanel, self).performKeyEquivalent_(event)
@@ -72,6 +78,9 @@ def _make_classes():
         def suggestTimer_(self, _timer):
             self.ctrl.update_suggestions()
 
+        def switchClicked_(self, _sender):  # noqa: N802
+            self.ctrl.switch()
+
     _classes.update(panel=VoxReviewPanel, delegate=VoxReviewDelegate)
     return _classes
 
@@ -87,8 +96,12 @@ def _target_screen(AppKit):  # noqa: ANN001, ANN202, N803
 class ReviewWindow:
     def __init__(self, text: str, header: str, hint: str, suggest_label: str,
                  on_done: Callable[[str | None, list[str]], None],
-                 suggest: Callable[[str], list[tuple[str, bool]]] = lambda _t: []):
-        """on_done(text, terms): text = übernommene Fassung oder None (abgebrochen)."""
+                 suggest: Callable[[str], list[tuple[str, bool]]] = lambda _t: [],
+                 switch_label: str = "", on_switch: Callable[[], None] | None = None):
+        """on_done(text, terms): text = übernommene Fassung oder None (abgebrochen).
+
+        on_switch: ⌘K bzw. Knopf unten rechts (switch_label): im anderen Modus neu erzeugen.
+        Die App ruft danach set_busy/replace/set_idle auf."""
         import AppKit
 
         cls = _make_classes()
@@ -98,6 +111,8 @@ class ReviewWindow:
         self.timer = None
         self.closed = False
         self.boxes: list = []
+        self.on_switch = on_switch
+        self.busy = False
 
         style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
         p = cls["panel"].alloc().initWithContentRect_styleMask_backing_defer_(
@@ -129,7 +144,7 @@ class ReviewWindow:
             t.setTextColor_(AppKit.NSColor.colorWithWhite_alpha_(1.0, alpha))
             return t
 
-        head = label(header, 13, AppKit.NSFontWeightSemibold)
+        head = self.head = label(header, 13, AppKit.NSFontWeightSemibold)
         head.setFrame_(AppKit.NSMakeRect(20, H - 34, W * 0.5, 18))
         head.setAutoresizingMask_(AppKit.NSViewMinYMargin)
         bg.addSubview_(head)
@@ -179,14 +194,35 @@ class ReviewWindow:
         tv.setDelegate_(d)
         self.panel, self.text, self.bg, self.delegate = p, tv, bg, d
 
-    def show(self) -> None:
+        # Unten rechts: im anderen Modus neu erzeugen (⌘K)
+        self.switch_btn = None
+        self.right_edge = W - 20   # bis hier dürfen Fachwort-Vorschläge reichen
+        if on_switch is not None and switch_label:
+            b = AppKit.NSButton.buttonWithTitle_target_action_(switch_label, d, "switchClicked:")
+            b.setBezelStyle_(AppKit.NSBezelStyleRecessed)
+            b.setFont_(AppKit.NSFont.systemFontOfSize_weight_(11, AppKit.NSFontWeightMedium))
+            b.setRefusesFirstResponder_(True)
+            b.sizeToFit()
+            fr = b.frame()
+            b.setFrameOrigin_(AppKit.NSMakePoint(W - 16 - fr.size.width, 11))
+            b.setAutoresizingMask_(AppKit.NSViewMinXMargin | AppKit.NSViewMaxYMargin)
+            bg.addSubview_(b)
+            self.switch_btn = b
+            self.right_edge = W - 30 - fr.size.width
+
+    def _fit_height(self) -> int:
         import AppKit
 
         # Höhe nach dem Text: kurze Ergebnisse in einem kleinen Fenster, lange mit Rollbalken.
         lm, tc = self.text.layoutManager(), self.text.textContainer()
         lm.ensureLayoutForTextContainer_(tc)
         text_h = lm.usedRectForTextContainer_(tc).size.height + 12
-        h = int(min(MAX_H, max(MIN_H, text_h + CHROME_H)))
+        return int(min(MAX_H, max(MIN_H, text_h + CHROME_H)))
+
+    def show(self) -> None:
+        import AppKit
+
+        h = self._fit_height()
         self.panel.setContentSize_(AppKit.NSMakeSize(W, h))
         screen = _target_screen(AppKit)
         if screen is not None:
@@ -238,7 +274,7 @@ class ReviewWindow:
             b.setState_(keep.get(term, AppKit.NSControlStateValueOn if checked else AppKit.NSControlStateValueOff))
             b.sizeToFit()
             fr = b.frame()
-            if x + fr.size.width > W - 20:
+            if x + fr.size.width > self.right_edge:
                 break
             b.setFrameOrigin_(AppKit.NSMakePoint(x, 13))
             self.bg.addSubview_(b)
@@ -251,9 +287,60 @@ class ReviewWindow:
 
         return [str(b.title()) for b in self.boxes if b.state() == AppKit.NSControlStateValueOn]
 
+    # --- Anderer Modus (⌘K) ---
+
+    def switch(self) -> None:
+        if self.busy or self.closed or self.on_switch is None:
+            return
+        self.on_switch()
+
+    def set_busy(self, header: str) -> None:
+        """Während die App neu erzeugt: Text gesperrt und abgeblendet, Kopfzeile sagt Bescheid."""
+        self.busy = True
+        self.head.setStringValue_(header)
+        self.text.setEditable_(False)
+        self.text.setAlphaValue_(0.4)
+        if self.switch_btn is not None:
+            self.switch_btn.setEnabled_(False)
+
+    def set_idle(self, header: str) -> None:
+        self.busy = False
+        self.head.setStringValue_(header)
+        self.text.setEditable_(True)
+        self.text.setAlphaValue_(1.0)
+        if self.switch_btn is not None:
+            self.switch_btn.setEnabled_(True)
+        self.panel.makeFirstResponder_(self.text)
+
+    def replace(self, text: str, header: str, switch_label: str) -> None:
+        """Neues Ergebnis (anderer Modus) ins Fenster; Höhe nach oben hin anpassen."""
+        import AppKit
+
+        self.original = text
+        self.text.setString_(text)
+        if self.switch_btn is not None and switch_label:
+            b = self.switch_btn
+            b.setTitle_(switch_label)
+            b.sizeToFit()
+            fr, width = b.frame(), self.panel.frame().size.width
+            b.setFrameOrigin_(AppKit.NSMakePoint(width - 16 - fr.size.width, fr.origin.y))
+            self.right_edge = width - 30 - fr.size.width
+        for b in self.boxes:
+            b.removeFromSuperview()
+        self.boxes = []
+        self.suggest_label.setHidden_(True)
+        self.set_idle(header)
+        fr = self.panel.frame()
+        h = self._fit_height()
+        top = fr.origin.y + fr.size.height
+        self.panel.setFrame_display_(AppKit.NSMakeRect(fr.origin.x, top - h, fr.size.width, h), True)
+        self.text.setSelectedRange_((len(text), 0))
+
     # --- Abschluss ---
 
     def confirm(self) -> None:
+        if self.busy:   # erst das neue Ergebnis abwarten
+            return
         if self.timer is not None:   # Vorschläge zum letzten Stand berechnen
             self.timer.invalidate()
             self.update_suggestions()

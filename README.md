@@ -210,7 +210,10 @@ already in the clipboard. **↩** pastes the (corrected) version into the app yo
 closes an open window like esc. If you changed a name, the window offers it as a custom word below
 ("Claude", "DeepSeek"); checked words go into the list on ↩. Words that look like names (DeepSeek, E4B, MLX)
 are checked by default, ordinary words are not. With the dictation log on, the corrected version is saved
-as correct (`type: review`), for the next training round. Nothing is watched outside the window.
+as correct (`type: review`), for the next training round. If Laya picked the wrong mode, **⌘K** (or the
+button at the bottom right) regenerates the dictation in the other mode ("As prompt" or "Clean up only") right
+in the window. With the log on, this is saved as a correction for Laya (`type: correction`, `via: review`).
+Nothing is watched outside the window.
 Pasting with ↩ needs the **Accessibility** permission, like auto-paste; without it the text stays in the clipboard.
 
 ## Personal settings

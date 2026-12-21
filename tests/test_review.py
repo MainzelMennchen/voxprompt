@@ -23,7 +23,7 @@ def v(monkeypatch, tmp_path):
     pasted: list[int] = []
     monkeypatch.setattr(app_mod.output, "paste", lambda: pasted.append(1))
     monkeypatch.setattr(app_mod.threading, "Thread",
-                        lambda target, daemon=None, **k: type("T", (), {"start": lambda self: target()})())
+                        lambda target, args=(), daemon=None, **k: type("T", (), {"start": lambda self: target(*args)})())
     monkeypatch.setattr(app_mod.time, "sleep", lambda _s: None)
     a = app_mod.VoxPromptApp()
     a._clip, a._pasted, a._log = clip, pasted, log
@@ -56,3 +56,56 @@ def test_vorschlaege_aus_der_korrektur() -> None:
     assert glossary.suggest_terms("die Maus", "das Haus", []) == [("das Haus", False)]
     assert glossary.suggest_terms("a deepseek b", "a DeepSeek b", ["deepseek"]) == []
     assert glossary.suggest_terms("Satz.", "Satz. Und noch ein ganz neuer Satz.", []) == []
+
+
+class _FakeWin:
+    def __init__(self) -> None:
+        self.calls: list = []
+
+    def set_busy(self, header):
+        self.calls.append(("busy", header))
+
+    def set_idle(self, header):
+        self.calls.append(("idle", header))
+
+    def replace(self, text, header, switch_label):
+        self.calls.append(("replace", text, header, switch_label))
+
+
+def test_cmd_k_erzeugt_im_anderen_modus_und_protokolliert_fuer_laya(v, monkeypatch) -> None:
+    v._last = dict(v._last, transcript="mit cloud und deep seek", language="de")
+    seen = []
+    monkeypatch.setattr(app_mod.modes, "process",
+                        lambda mode, text, *a, **k: seen.append(mode) or "Mit Claude und DeepSeek.")
+    win = _FakeWin()
+    v._review_win = win
+    v._review_switch()
+    assert seen == [Mode.CLEANUP] and win.calls[0][0] == "busy"
+    assert v._clip[-1] == "Mit Claude und DeepSeek."      # liegt sofort in der Zwischenablage
+    v._service_review()                                    # Main-Thread übernimmt ins Fenster
+    kind, text, header, label = win.calls[-1]
+    assert (kind, text) == ("replace", "Mit Claude und DeepSeek.")
+    assert "Bereinigt" in header and "Prompt" in label
+    assert v._review_info["mode"] == Mode.CLEANUP and v._last["mode"] == Mode.CLEANUP
+    rec = json.loads(v._log.read_text(encoding="utf-8").splitlines()[-1])
+    assert (rec["type"], rec["ref"], rec["from"], rec["to"], rec["via"]) == (
+        "correction", "x1", "prompt", "cleanup", "review")
+    assert not v._processing
+    # Übernehmen danach protokolliert den neuen Modus
+    v._review_done("Mit Claude und DeepSeek.", [])
+    rec = json.loads(v._log.read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["type"] == "review" and rec["mode"] == "cleanup" and not rec["changed"]
+
+
+def test_cmd_k_fehler_gibt_das_fenster_wieder_frei(v, monkeypatch) -> None:
+    v._last = dict(v._last, transcript="x", language="de")
+
+    def boom(*_a, **_k):
+        raise RuntimeError("LLM weg")
+    monkeypatch.setattr(app_mod.modes, "process", boom)
+    monkeypatch.setattr(v, "_notify", lambda *_a: None)
+    win = _FakeWin()
+    v._review_win = win
+    v._review_switch()
+    v._service_review()
+    assert [c[0] for c in win.calls] == ["busy", "idle"] and v._review_info["mode"] == Mode.PROMPT

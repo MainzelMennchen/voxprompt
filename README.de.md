@@ -213,7 +213,9 @@ Eine neue Aufnahme schließt ein offenes Fenster wie esc. Hast du einen Namen ge
 Fenster ihn unten als Fachwort vor („Claude“, „DeepSeek“); angehakte kommen mit ↩ in die Liste. Was wie
 ein Name aussieht (DeepSeek, E4B, MLX), ist vorausgewählt, normale Wörter nicht. Mit eingeschaltetem
 Diktat-Protokoll wird die korrigierte Fassung als richtig gespeichert (`type: review`), für die nächste
-Trainingsrunde. Außerhalb des Fensters wird nichts beobachtet. Einfügen mit ↩ braucht wie Auto-Paste die
+Trainingsrunde. Hat Laya den falschen Modus gewählt, erzeugt **⌘K** (oder der Knopf unten rechts) das
+Diktat im anderen Modus neu, also „Als Prompt“ oder „Nur bereinigen“, direkt im Fenster. Mit Protokoll wird
+das als Korrektur für Laya gespeichert (`type: correction`, `via: review`). Außerhalb des Fensters wird nichts beobachtet. Einfügen mit ↩ braucht wie Auto-Paste die
 Freigabe **Bedienungshilfen**; ohne sie bleibt der Text in der Zwischenablage.
 
 ## Persönliche Einstellungen

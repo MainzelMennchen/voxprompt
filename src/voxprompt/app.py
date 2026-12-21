@@ -215,6 +215,7 @@ class VoxPromptApp(rumps.App):
         self._review_close = False                 # neues Diktat: offenes Prüffenster schließen
         self._review_win = None
         self._review_info: dict | None = None
+        self._review_replace: dict | None = None   # ⌘K im Prüffenster: neues Ergebnis (anderer Modus)
         self._front_pid: int | None = None         # App, in die eingefügt wird
         # Statusanzeige an der Notch (sichtbar auch bei ausgeblendeter Menüleiste).
         # Das Fenster entsteht erst im UI-Timer (Main-Thread); False = abgeschaltet.
@@ -760,7 +761,8 @@ class VoxPromptApp(rumps.App):
         self._begin_processing()
         threading.Thread(target=self._run_correction, args=(last,), daemon=True).start()
 
-    def _run_correction(self, last: dict) -> None:
+    def _run_correction(self, last: dict, in_review: bool = False) -> None:
+        """in_review: aus dem Prüffenster (⌘K): Ergebnis ersetzt den Text im offenen Fenster."""
         new_mode = Mode.PROMPT if last["mode"] == Mode.CLEANUP else Mode.CLEANUP
         try:
             self._processing_phase = (
@@ -781,20 +783,31 @@ class VoxPromptApp(rumps.App):
             except Exception as exc:
                 print(f"[voxprompt] Korrektur fehlgeschlagen: {exc}", flush=True)
                 self._notify(self._t("correct.failed.title"), str(exc))
+                if in_review:
+                    with self._review_lock:
+                        self._review_replace = {"id": last["id"], "error": str(exc)}
                 return
             print(f"[voxprompt] Korrektur: {last['mode'].value} -> {new_mode.value}", flush=True)
-            self._deliver(final, self._t("correct.done.title", label=self._mode_label(new_mode)),
-                          new_mode, rec_id=last["id"])
+            if in_review:
+                output.to_clipboard(final)   # wie bei _deliver: nie etwas verlieren
+                with self._review_lock:
+                    self._review_replace = {"id": last["id"], "text": final, "mode": new_mode}
+            else:
+                self._deliver(final, self._t("correct.done.title", label=self._mode_label(new_mode)),
+                              new_mode, rec_id=last["id"])
+            # Laya lag falsch: Text, App und Laya-Werte stehen im Diktat-Eintrag (ref) -> Trainingsfall
             self._dictlog.write({
                 "type": "correction",
                 "ref": last["id"],
                 "from": last["mode"].value,
                 "to": new_mode.value,
+                "via": "review" if in_review else "hotkey",
                 "output": final,
                 "llm_s": round(time.monotonic() - t0, 2),
             })
-            if self._last is last:  # inzwischen kein neues Diktat
-                self._last = dict(last, mode=new_mode, output=final)
+            cur = self._last
+            if cur is not None and cur.get("id") == last["id"]:  # inzwischen kein neues Diktat
+                self._last = dict(cur, mode=new_mode, output=final)
         finally:
             self._processing_phase = None
             self._mark_activity()
@@ -1233,6 +1246,9 @@ class VoxPromptApp(rumps.App):
         with self._review_lock:
             close, self._review_close = self._review_close, False
             pending, self._review_pending = self._review_pending, None
+            replace, self._review_replace = self._review_replace, None
+        if replace is not None:
+            self._apply_review_replace(replace)
         if (close or pending) and self._review_win is not None:
             self._review_win.close()   # ruft _review_done(None, []) auf
         if pending is None or close:
@@ -1243,13 +1259,18 @@ class VoxPromptApp(rumps.App):
             from voxprompt import review_window
 
             orig = pending["text"]
+            can_switch = bool(pending.get("id")) and pending["mode"] in (Mode.PROMPT, Mode.CLEANUP)
             win = review_window.ReviewWindow(
                 orig,
                 header=self._t("review.header", mode=self._mode_label(pending["mode"])),
                 hint=self._t("review.hint"),
                 suggest_label=self._t("review.suggest"),
                 on_done=self._review_done,
-                suggest=lambda t: glossary.suggest_terms(orig, t, self._glossary_terms()),
+                # Vorschläge immer gegen das aktuelle Ergebnis (nach ⌘K das neue)
+                suggest=lambda t: glossary.suggest_terms(
+                    (self._review_info or {}).get("text", orig), t, self._glossary_terms()),
+                switch_label=self._review_switch_label(pending["mode"]) if can_switch else "",
+                on_switch=self._review_switch if can_switch else None,
             )
             self._review_info = pending
             self._review_win = win
@@ -1258,6 +1279,35 @@ class VoxPromptApp(rumps.App):
             print(f"[voxprompt] Prüffenster nicht verfügbar: {exc}", flush=True)
             self._review_win = None
             self._show_ready(pending)
+
+    def _review_switch_label(self, mode: Mode) -> str:
+        other = Mode.PROMPT if mode == Mode.CLEANUP else Mode.CLEANUP
+        return self._t("review.switch.prompt" if other == Mode.PROMPT else "review.switch.cleanup")
+
+    def _review_switch(self) -> None:
+        """⌘K im Prüffenster (Main-Thread): Diktat im anderen Modus neu erzeugen."""
+        info, win, last = self._review_info, self._review_win, self._last
+        if info is None or win is None or last is None or last.get("id") != info.get("id"):
+            return   # Fenster gehört nicht (mehr) zum letzten Diktat
+        if self._processing:
+            self._notify(self._t("busy.title"), self._t("busy.msg"))
+            return
+        other = Mode.PROMPT if info["mode"] == Mode.CLEANUP else Mode.CLEANUP
+        win.set_busy(self._t("review.switching.prompt" if other == Mode.PROMPT else "review.switching.cleanup"))
+        self._begin_processing()
+        threading.Thread(target=self._run_correction, args=(dict(last, mode=info["mode"]), True),
+                         daemon=True).start()
+
+    def _apply_review_replace(self, rep: dict) -> None:
+        info, win = self._review_info, self._review_win
+        if info is None or win is None or info.get("id") != rep["id"]:
+            return   # Fenster inzwischen zu: Ergebnis liegt in der Zwischenablage
+        if "error" in rep:
+            win.set_idle(self._t("review.header", mode=self._mode_label(info["mode"])))
+            return
+        self._review_info = dict(info, text=rep["text"], mode=rep["mode"])
+        win.replace(rep["text"], self._t("review.header", mode=self._mode_label(rep["mode"])),
+                    self._review_switch_label(rep["mode"]))
 
     def _show_ready(self, info: dict) -> None:
         """Hinweis „Text bereit · ⌘V“ an der Notch (Text liegt schon in der Zwischenablage)."""
