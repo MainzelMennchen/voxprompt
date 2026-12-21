@@ -16,18 +16,18 @@ die selbst entscheidet, ob ein Diktat ein zu bereinigender Text oder ein Prompt 
 uv run voxprompt
 ```
 
-Es erscheint ein 🎙-Icon in der Menüleiste; über **Beenden** (englisch: Quit) lässt es sich beenden.
+Es erscheint ein Mikrofon-Symbol in der Menüleiste; über **Beenden** (englisch: Quit) lässt es sich beenden.
 
 ## Push-to-Talk
 
 Standard-Taste: **rechte Wahltaste (right ⌥ / `<alt_r>`)**. Halten zum Aufnehmen,
-loslassen zum Stoppen. Das Icon zeigt den Status: 🎙 bereit · 🔴 Aufnahme · 💭 transkribiert.
+loslassen zum Stoppen. Menüleisten-Symbol und Notch zeigen den Status (bereit, Aufnahme, verarbeitet).
 Taste und Verhalten (`hold`/`toggle`) sind in [config.toml](config.toml) unter `[hotkeys]`
 einstellbar.
 
 Nach dem Loslassen wird die Aufnahme transkribiert (Parakeet, erkennt Deutsch und Englisch selbst), je nach
-Modus nachbearbeitet und das Ergebnis **in die Zwischenablage** gelegt; eine Notification
-meldet „Text bereit". Danach mit ⌘V einfügen (oder per Auto-Paste, s. u.).
+Modus nachbearbeitet und das Ergebnis **in die Zwischenablage** gelegt. Danach erscheint das
+Prüffenster (↩ fügt ein, s. u.); ohne Prüffenster mit ⌘V einfügen (oder per Auto-Paste).
 
 > Beim **ersten** Lauf lädt voxprompt das Spracherkennungsmodell
 > `mlx-community/parakeet-tdt-0.6b-v3` (~2,5 GB) von Hugging Face in seinen eigenen Modellordner
@@ -43,7 +43,8 @@ Beim ersten Lauf fragt macOS nicht immer von selbst. Erteile die Rechte manuell 
   Ohne diese Freigabe meldet die Konsole „This process is not trusted!" und die Taste
   feuert nicht.
 - **Mikrofon:** für die Aufnahme (sonst nimmt die App nur Stille auf).
-- **Bedienungshilfen (Accessibility):** für das optionale Auto-Paste (⌘V simulieren).
+- **Bedienungshilfen (Accessibility):** zum Einfügen (⌘V simulieren) und für Bearbeiten (Leertaste
+  halten bei markiertem Text). Ohne sie bleibt die Leertaste unberührt.
 
 Freigeben musst du die App, von der aus gestartet wird (im Dev-Betrieb: dein Terminal;
 als Dienst: siehe Hinweis unter „Als Dienst starten"). Nach dem Erteilen die App neu starten.
@@ -51,13 +52,13 @@ als Dienst: siehe Hinweis unter „Als Dienst starten"). Nach dem Erteilen die A
 ## Als .app bauen (py2app)
 
 ```bash
-./scripts/build_app.sh        # -> dist/voxprompt.app (~600 MB, ohne Modelle)
+./scripts/build_app.sh        # -> dist/voxprompt.app (~360 MB, ohne Modelle)
 ```
 
 Die `.app` ist eigenständig (eigenes Python + alle nativen MLX-Libs) und braucht weder ein
 uv-Environment noch einen laufenden Server; sie nutzt das `inprocess`-Backend. Modelle lädt
-sie beim ersten Start. Doppelklick startet die Menüleisten-App; das Signieren für die
-Weitergabe an andere Macs kommt zum Schluss (siehe Phase-2-Plan, Schritt 7/8).
+sie beim ersten Start. Doppelklick startet die Menüleisten-App. Sie ist nur ad hoc signiert;
+Signieren und Notarisieren für die Weitergabe an andere Macs fehlen noch.
 
 ### Verteilbares DMG
 
@@ -80,7 +81,7 @@ einfach unter `assets/icon.png` ablegen und neu generieren:
 ```
 
 Das Menüleisten-Icon ist ein monochromes **Template** (passt sich an helle/dunkle Menüleiste
-an); das App-Icon (`.icns`) landet später im `.app`-Bundle.
+an); das App-Icon (`.icns`) kommt beim Build ins `.app`-Bundle.
 
 **Anzeige an der Notch:** Weil die Menüleiste in Vollbild-Apps (z. B. dem Terminal)
 ausgeblendet ist, zeigt voxprompt den Status zusätzlich an der Notch, mit denselben
@@ -92,11 +93,12 @@ oben in der Mitte. Abschalten: `[output] notch = false`. Vorschau ohne Diktat:
 
 ## Erster Start: Modelle laden
 
-Beim allerersten Start lädt voxprompt die benötigten Modelle (Spracherkennung, bei
-`inprocess` zusätzlich das Sprachmodell; mehrere GB) von Hugging Face. Ein Hinweisfenster
+Beim allerersten Start lädt voxprompt die benötigten Modelle (Spracherkennung, Laya und bei
+`inprocess` das Sprachmodell samt Adaptern; zusammen rund 7 GB) von Hugging Face. Ein Hinweisfenster
 erklärt das, der Fortschritt erscheint als `⬇ %` im Menüleisten-Icon, danach meldet eine
 Notification „Modelle bereit". Der App-Start selbst bleibt schnell: die Modelle werden
-**lazy** beim ersten Diktat in den Speicher geladen und dort gehalten.
+**lazy** beim ersten Diktat in den Speicher geladen und nach 10 Minuten ohne Diktat wieder
+entladen (`[memory] unload_after_minutes`).
 
 Die Modelle liegen im eigenen Ordner der App, `~/Library/Application Support/voxprompt/Modelle`
 (ein Unterordner je Modell und Commit). Zum Entfernen die App beenden und den Ordner löschen;
@@ -124,13 +126,13 @@ beim nächsten Start lädt sie die Modelle neu.
   (`llm_endpoint`). Kann den Server automatisch mitstarten (s. u.).
 - **`inprocess`** (für die verteilbare App): lädt das Modell über `mlx_lm` direkt in den
   Prozess. **Kein Server, kein Port** nötig. Das Modell wird beim ersten Gebrauch geladen
-  und für die Sitzung gehalten.
+  und im Leerlauf wieder entladen. Bearbeiten (Adapterwechsel) geht nur hier.
 
 Beide liefern identische Ergebnisse; der Rest der App merkt nichts vom Backend.
 
 ## LLM-Server automatisch starten/stoppen
 
-Mit `[llm] manage_server = true` (Default) fährt voxprompt beim Start den lokalen
+Mit `[llm] manage_server = true` (Standard: aus) fährt voxprompt beim Start den lokalen
 LLM-Server selbst hoch und beim Beenden wieder herunter (das geladene Modell wird dabei
 entladen). Der Startbefehl steht in `[llm] server_command` ({host}/{port} kommen aus
 `llm_endpoint`). Läuft beim Start bereits ein Server unter `llm_endpoint` (z. B. manuell
@@ -153,7 +155,8 @@ Server-Log: `/tmp/voxprompt-mlx.log`.
 
 ## Als Dienst starten (LaunchAgent, Autostart beim Login)
 
-voxprompt läuft als **LaunchAgent** (nicht als system LaunchDaemon; eine Menüleisten-App
+Die gebaute App startet über den Menüpunkt **Beim Anmelden starten** von selbst. Für den
+Entwicklungsbetrieb (`uv run`) geht es auch so: voxprompt läuft als **LaunchAgent** (nicht als system LaunchDaemon; eine Menüleisten-App
 mit globalen Hotkeys braucht die eingeloggte GUI-Session). Damit startet es automatisch beim
 Login, wird nach Absturz/Beenden neu gestartet und übersteht Ab-/Anmelden und Reboot.
 
@@ -191,8 +194,10 @@ hinzufügen (Liste über „+" und den Python-Pfad). Nach dem Erteilen einmal
 Strikt schrittweise gebaut, **alle 8 Schritte fertig** (Gerüst → Audio/Hotkey →
 STT+Clipboard → LLM-Client → Modus 2 → Modus 3+Umschaltung → Hardening → LaunchAgent).
 Aufnahme → Transkription (Parakeet) → Modus-Nachbearbeitung übers lokale LLM →
-Zwischenablage/Auto-Paste, mit VAD, Halluzinations-Guard und Fehler-Notifications. Für die
-LLM-Modi muss der Server laufen (`[llm] llm_endpoint` in [config.toml](config.toml)).
+Zwischenablage/Auto-Paste, mit VAD, Halluzinations-Guard und Fehler-Notifications. Seitdem dazugekommen:
+Laya (Modus-Entscheidung), Parakeet statt Whisper, Notch-Anzeige, Prüffenster mit Live-Text, Fachwörter
+und Bearbeiten. Mit dem `endpoint`-Backend muss der Server laufen (`[llm] llm_endpoint` in
+[config.toml](config.toml)); die gebaute App rechnet alles im Prozess.
 
 ### Auto-Paste (optional)
 
@@ -278,6 +283,21 @@ Version heißt dann „mit `git pull` und `scripts/build_app.sh` neu bauen“. F
 gibt es auf GitHub bewusst nicht. Für eine signierte Fassung zeigt `[updates] feed_url`
 auf eine kleine JSON-Datei (`{"version": "0.3.0", "url": "https://…"}`), die Vorrang hat.
 
+### Bearbeiten: markierten Text umschreiben
+
+Text in einem Textfeld markieren, **Leertaste gedrückt halten**, sagen, was passieren soll („mach das
+förmlicher“, „kürz das auf zwei Sätze“, „mach Stichpunkte daraus“, „übersetz das ins Englische“) und
+loslassen. Der umgeschriebene Text kommt ins Prüffenster (oder in die Zwischenablage); mit ↩ bzw. ⌘V
+ersetzt er die Markierung. Ein kurzer Druck auf die Leertaste tippt wie immer ein Leerzeichen, ohne
+Markierung ändert sich an der Leertaste nichts.
+
+Dahinter steckt ein eigener LoRA-Adapter für dasselbe Sprachmodell (`4bit/edit_adapter` in
+`MainzelMennchen/voxprompt-e4b`). Die App tauscht nur die Adaptergewichte im geladenen Modell (~1 ms),
+es kommt kein zweites Modell in den Speicher. Funktioniert in Apps, die ihre Markierung über die
+Bedienungshilfen melden (Mail, Notizen, TextEdit, Safari-Textfelder, die meisten nativen Apps); im
+Terminal und in manchen Electron-Apps nicht. Einstellbar unter `[hotkeys] edit_hold` und
+`edit_hold_seconds`, ausschalten mit `edit_hold = false`.
+
 Zwei weitere Kürzel helfen, die Modelle mit echter Nutzung zu verbessern:
 
 - **⌃⌥K** – falsch entschieden: das letzte Diktat im anderen Modus neu erzeugen (Bereinigt ↔ Prompt).
@@ -288,11 +308,12 @@ Ergebnis, Zeiten) samt Korrekturen und Markierungen in einer lokalen JSONL-Datei
 Audio. Sie verlässt den Rechner nie; `scripts/dictation_report.py` wertet sie aus. In der
 verteilten App ist das Protokoll aus.
 
-## Voraussetzungen (für spätere Schritte)
+## Voraussetzungen
 
-- Python 3.12, [uv](https://docs.astral.sh/uv/)
-- Lokaler OpenAI-kompatibler LLM-Endpoint, z. B.:
-  `uv run mlx_lm.server --model mlx-community/Qwen3-4B-Instruct-4bit --port 8080`
+- Mac mit Apple Silicon (MLX), macOS 13 oder neuer, 16 GB RAM empfohlen
+- Zum Selberbauen: Python 3.12, [uv](https://docs.astral.sh/uv/)
+- Nur für das `endpoint`-Backend: ein lokaler OpenAI-kompatibler LLM-Server, z. B.
+  `uv run mlx_lm.server --model <Modell> --port 8080`
 
 ## Lizenz
 
