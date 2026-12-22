@@ -43,8 +43,8 @@ Beim ersten Lauf fragt macOS nicht immer von selbst. Erteile die Rechte manuell 
   Ohne diese Freigabe meldet die Konsole „This process is not trusted!" und die Taste
   feuert nicht.
 - **Mikrofon:** für die Aufnahme (sonst nimmt die App nur Stille auf).
-- **Bedienungshilfen (Accessibility):** zum Einfügen (⌘V simulieren) und für Bearbeiten (Leertaste
-  halten bei markiertem Text). Ohne sie bleibt die Leertaste unberührt.
+- **Bedienungshilfen (Accessibility):** zum Einfügen (⌘V simulieren) und für Bearbeiten (markierten
+  Text lesen).
 
 Freigeben musst du die App, von der aus gestartet wird (im Dev-Betrieb: dein Terminal;
 als Dienst: siehe Hinweis unter „Als Dienst starten"). Nach dem Erteilen die App neu starten.
@@ -57,7 +57,9 @@ als Dienst: siehe Hinweis unter „Als Dienst starten"). Nach dem Erteilen die A
 
 Die `.app` ist eigenständig (eigenes Python + alle nativen MLX-Libs) und braucht weder ein
 uv-Environment noch einen laufenden Server; sie nutzt das `inprocess`-Backend. Modelle lädt
-sie beim ersten Start. Doppelklick startet die Menüleisten-App. Sie ist nur ad hoc signiert;
+sie beim ersten Start. Doppelklick startet die Menüleisten-App. Liegt im Schlüsselbund ein selbst signiertes
+Zertifikat „voxprompt Lokal“, signiert `build_app.sh` damit; dann bleiben die macOS-Berechtigungen
+über neue Builds hinweg erteilt (sonst ad hoc, Berechtigungen nach jedem Build neu erteilen).
 Signieren und Notarisieren für die Weitergabe an andere Macs fehlen noch.
 
 ### Verteilbares DMG
@@ -285,18 +287,18 @@ auf eine kleine JSON-Datei (`{"version": "0.3.0", "url": "https://…"}`), die V
 
 ### Bearbeiten: markierten Text umschreiben
 
-Text in einem Textfeld markieren, **Leertaste gedrückt halten**, sagen, was passieren soll („mach das
+Text in einem Textfeld markieren, **rechte ⌘ allein gedrückt halten**, sagen, was passieren soll („mach das
 förmlicher“, „kürz das auf zwei Sätze“, „mach Stichpunkte daraus“, „übersetz das ins Englische“) und
 loslassen. Der umgeschriebene Text kommt ins Prüffenster (oder in die Zwischenablage); mit ↩ bzw. ⌘V
-ersetzt er die Markierung. Ein kurzer Druck auf die Leertaste tippt wie immer ein Leerzeichen, ohne
-Markierung ändert sich an der Leertaste nichts.
+ersetzt er die Markierung. Kürzel mit der rechten ⌘ (⌘C, ⌘V …) bleiben Kürzel: Die Aufnahme startet
+erst, wenn die Taste 0,35 s allein gehalten wird. Ist nichts markiert, sagt eine Meldung das.
 
 Dahinter steckt ein eigener LoRA-Adapter für dasselbe Sprachmodell (`4bit/edit_adapter` in
 `MainzelMennchen/voxprompt-e4b`). Die App tauscht nur die Adaptergewichte im geladenen Modell (~1 ms),
 es kommt kein zweites Modell in den Speicher. Funktioniert in Apps, die ihre Markierung über die
 Bedienungshilfen melden (Mail, Notizen, TextEdit, Safari-Textfelder, die meisten nativen Apps); im
-Terminal und in manchen Electron-Apps nicht. Einstellbar unter `[hotkeys] edit_hold` und
-`edit_hold_seconds`, ausschalten mit `edit_hold = false`.
+Terminal und in manchen Electron-Apps nicht. Einstellbar unter `[hotkeys] edit_key` und
+`edit_hold_seconds`, ausschalten mit `edit_key = ""`.
 
 Zwei weitere Kürzel helfen, die Modelle mit echter Nutzung zu verbessern:
 

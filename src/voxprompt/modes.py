@@ -8,7 +8,7 @@
             Wird in app.py aufgelöst, bevor process() läuft.
 - edit    : markierten Text nach einer gesprochenen Anweisung umschreiben (edit(), eigener
             LoRA-Adapter, siehe EDIT_ADAPTER). Wird nicht von Laya gewählt, sondern mit der
-            gedrückt gehaltenen Leertaste bei markiertem Text gestartet.
+            gedrückt gehaltenen rechten ⌘ bei markiertem Text gestartet.
 
 Lädt die System-Prompts aus prompts/ und dispatcht den Text über llm.complete().
 """

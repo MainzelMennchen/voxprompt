@@ -41,10 +41,23 @@ uv run python scripts/third_party_notices.py dist/voxprompt.app
 # py2app signiert das Bundle, BEVOR mlx und die Lizenztexte hineinkopiert werden ->
 # die Signatur passt danach nicht mehr ("a sealed resource is missing or invalid").
 # Aus dem Internet geladen meldet macOS so eine App als "beschädigt". Deshalb zum
-# Schluss neu versiegeln (ad hoc, ohne Apple-Zertifikat; mit Developer ID
-# signiert danach scripts/sign_app.sh) und das Ergebnis prüfen.
-echo "==> Versiegle das Bundle neu (Ad-hoc-Signatur) ..."
-codesign --force --deep --sign - dist/voxprompt.app
+# Schluss neu versiegeln (ohne Apple-Zertifikat; mit Developer ID signiert danach
+# scripts/sign_app.sh) und das Ergebnis prüfen.
+#
+# Gibt es im Schlüsselbund ein lokales Signierzertifikat (Name in VOXPROMPT_SIGN_IDENTITY, Standard
+# "voxprompt Lokal", selbst signiert, verlässt den Mac nie), wird damit signiert. Dann erkennt macOS
+# jeden neuen Build als dieselbe App, und Bedienungshilfen/Mikrofon/Eingabeüberwachung bleiben erteilt.
+# Ad hoc hängt die Freigabe am Hash des einzelnen Builds und ist nach jedem Build weg.
+IDENTITY_NAME="${VOXPROMPT_SIGN_IDENTITY:-voxprompt Lokal}"
+IDENTITY=$(security find-identity -p codesigning 2>/dev/null \
+  | awk -v n="\"$IDENTITY_NAME\"" 'index($0, n) {print $2; exit}')
+if [ -n "$IDENTITY" ]; then
+  echo "==> Versiegle das Bundle neu (lokales Zertifikat \"$IDENTITY_NAME\") ..."
+  codesign --force --deep --sign "$IDENTITY" dist/voxprompt.app
+else
+  echo "==> Versiegle das Bundle neu (Ad-hoc-Signatur; Berechtigungen nach dem Build neu erteilen) ..."
+  codesign --force --deep --sign - dist/voxprompt.app
+fi
 codesign --verify --deep --strict dist/voxprompt.app
 echo "    Signatur gültig."
 

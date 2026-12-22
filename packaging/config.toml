@@ -66,10 +66,10 @@ lang_de = "<ctrl>+<alt>+d"
 lang_en = "<ctrl>+<alt>+e"
 correct_last = "<ctrl>+<alt>+k"
 flag_last = ""
-# Bearbeiten: in einem Textfeld Text markieren, Leertaste gedrückt halten, Anweisung sprechen
-# („mach das förmlicher“), loslassen -> der markierte Text wird umgeschrieben. Kurz drücken tippt
-# weiter ein Leerzeichen. Braucht die Berechtigung „Bedienungshilfen“. false = aus.
-edit_hold = true
+# Bearbeiten: in einem Textfeld Text markieren, rechte ⌘ allein gedrückt halten, Anweisung sprechen
+# („mach das förmlicher“), loslassen -> der markierte Text wird umgeschrieben. Kürzel mit der rechten ⌘
+# (⌘C …) bleiben Kürzel. Braucht die Berechtigung „Bedienungshilfen“. "" = aus.
+edit_key = "<cmd_r>"
 edit_hold_seconds = 0.35
 
 [audio]

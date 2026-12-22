@@ -43,8 +43,8 @@ On the first run macOS does not always ask by itself. Grant the permissions manu
   Without this, the console reports "This process is not trusted!" and the key
   does not fire.
 - **Microphone:** for recording (otherwise the app only records silence).
-- **Accessibility:** for pasting (simulating ⌘V) and for editing (holding the space bar over
-  selected text). Without it, the space bar is left alone.
+- **Accessibility:** for pasting (simulating ⌘V) and for editing (reading the selected
+  text).
 
 You must grant these to the app that starts it (in dev: your terminal;
 as a service: see the note under "Run as a service"). Restart the app after granting.
@@ -57,8 +57,10 @@ as a service: see the note under "Run as a service"). Restart the app after gran
 
 The `.app` is self-contained (its own Python + all native MLX libs) and needs neither a
 uv environment nor a running server; it uses the `inprocess` backend. It downloads models
-on first launch. A double-click starts the menu bar app. It is only ad-hoc signed;
-signing and notarization for distribution to other Macs are still missing.
+on first launch. A double-click starts the menu bar app. If the keychain holds a self-signed certificate named
+"voxprompt Lokal", `build_app.sh` signs with it, so macOS permissions survive new builds (otherwise
+ad hoc, and permissions must be granted again after every build). Signing and notarization for
+distribution to other Macs are still missing.
 
 ### Distributable DMG
 
@@ -281,18 +283,18 @@ GitHub. For a signed build, `[updates] feed_url` points to a small JSON file
 
 ### Edit: rewrite selected text
 
-Select text in a text field, **hold the space bar**, say what should happen ("make this more formal",
+Select text in a text field, **hold the right ⌘ key on its own**, say what should happen ("make this more formal",
 "shorten it to two sentences", "turn this into bullet points", "translate this into German") and let
 go. The rewritten text goes to the review window (or the clipboard); ↩ or ⌘V replaces the selection.
-A short press on the space bar types a space as always, and without a selection the space bar is not
-touched at all.
+Shortcuts with the right ⌘ (⌘C, ⌘V …) stay shortcuts: recording only starts after the key has been
+held on its own for 0.35 s. If nothing is selected, a notification says so.
 
 Behind it is a separate LoRA adapter for the same language model (`4bit/edit_adapter` in
 `MainzelMennchen/voxprompt-e4b`). The app only swaps the adapter weights inside the loaded model
 (~1 ms); no second model is loaded. Works in apps that report their selection through Accessibility
 (Mail, Notes, TextEdit, text fields in Safari, most native apps); not in Terminal and some Electron
-apps. Configure with `[hotkeys] edit_hold` and `edit_hold_seconds`; turn it off with
-`edit_hold = false`.
+apps. Configure with `[hotkeys] edit_key` and `edit_hold_seconds`; turn it off with
+`edit_key = ""`.
 
 Two more shortcuts help improve the models with real use:
 

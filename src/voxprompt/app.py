@@ -29,7 +29,7 @@ import rumps
 
 from voxprompt import __version__, applog, audio, context, datalog, dictlog, glossary, i18n, live, login_item, models, modes, notch, output, transcribe, updates
 from voxprompt.audio import Recorder
-from voxprompt.hotkeys import DEFAULT_EDIT_HOLD_S, EditTrigger, HotkeyListener
+from voxprompt.hotkeys import DEFAULT_EDIT_HOLD_S, DEFAULT_EDIT_KEY, EditTrigger, HotkeyListener
 from voxprompt.llm import InProcessLLM, LLMError, create_llm
 from voxprompt.modes import Mode, ProcessingPhase
 from voxprompt.server import LLMServerManager, build_command
@@ -257,7 +257,7 @@ class VoxPromptApp(rumps.App):
             Mode.RAW: None,
         }
 
-        # Bearbeiten-Modus: Leertaste halten bei markiertem Text, gesprochene Anweisung, eigener Adapter
+        # Bearbeiten-Modus: rechte ⌘ halten bei markiertem Text, gesprochene Anweisung, eigener Adapter
         # (Unterordner des Prompt-Modells, getauscht im geladenen Modell). Leer = aus.
         self._edit_adapter = (llm_cfg.get("edit_adapter", modes.EDIT_ADAPTER) or "").strip()
         self._edit_text: str | None = None          # markierter Text der laufenden Bearbeiten-Aufnahme
@@ -447,12 +447,13 @@ class VoxPromptApp(rumps.App):
         self._notifications: queue.SimpleQueue = queue.SimpleQueue()
         if _user_config_error:
             self._notify(self._t("config.invalid.title"), _user_config_error)
-        # Bearbeiten: Leertaste bei markiertem Text halten (config [hotkeys] edit_hold, ohne Eintrag an).
+        # Bearbeiten: rechte ⌘ allein halten, während Text markiert ist (config [hotkeys] edit_key,
+        # leer = aus). Nur lauschen wie Push-to-Talk, es wird keine Taste abgefangen.
         edit_trigger = None
-        if self._edit_adapter and hotkeys.get("edit_hold", True):
+        if self._edit_adapter and (edit_key := hotkeys.get("edit_key", DEFAULT_EDIT_KEY)):
             edit_trigger = EditTrigger(
-                selection=self._edit_selection,
-                on_start=self._start_edit,
+                key=edit_key,
+                on_start=self._begin_edit,
                 on_stop=self._stop_edit,
                 hold_s=float(hotkeys.get("edit_hold_seconds", DEFAULT_EDIT_HOLD_S)),
             )
@@ -1032,7 +1033,7 @@ class VoxPromptApp(rumps.App):
             daemon=True,
         ).start()
 
-    # --- Bearbeiten: Leertaste halten bei markiertem Text ---
+    # --- Bearbeiten: rechte ⌘ halten bei markiertem Text ---
 
     def _edit_available(self) -> bool:
         """Bearbeiten-Adapter liegt im Ordner des Prompt-Modells (Ergebnis 30 s gemerkt)."""
@@ -1049,14 +1050,28 @@ class VoxPromptApp(rumps.App):
         self._edit_ready_at = (now, ok)
         return ok
 
-    def _edit_selection(self) -> str | None:
-        """Im Event-Tap bei jedem Druck auf die Leertaste: markierter Text, wenn Bearbeiten jetzt geht."""
-        if self._recorder.is_recording or self._processing or not self._edit_available():
-            return None
-        return context.selected_text()
+    def _begin_edit(self) -> None:
+        """Bearbeiten-Taste lange genug gehalten (Hotkey-Worker): Markierung holen, Aufnahme starten.
+
+        Geht es nicht, sagt eine Meldung warum (statt still nichts zu tun).
+        """
+        if self._recorder.is_recording or self._processing:
+            return
+        if not self._edit_available():
+            self._notify(self._t("edit.unavailable.title"), self._t("edit.unavailable.msg"))
+            return
+        if not context.accessibility_trusted():
+            self._notify(self._t("edit.unavailable.title"), self._t("edit.no_access.msg"))
+            return
+        text = context.selected_text(timeout=0.5)
+        if not text:
+            self._notify(self._t("edit.no_selection.title"), self._t("edit.no_selection.msg"))
+            self._island_note("island.no_selection")
+            return
+        self._start_edit(text)
 
     def _start_edit(self, text: str) -> None:
-        """Leertaste lange genug gehalten (Hotkey-Worker): Aufnahme der Anweisung starten."""
+        """Markierung geholt (Hotkey-Worker): Aufnahme der Anweisung starten."""
         if self._recorder.is_recording or self._processing:
             return
         self._edit_text = text
@@ -1065,7 +1080,7 @@ class VoxPromptApp(rumps.App):
             self._edit_text = None
 
     def _stop_edit(self) -> None:
-        """Leertaste losgelassen (Hotkey-Worker): Aufnahme beenden, Text umschreiben."""
+        """Bearbeiten-Taste losgelassen (Hotkey-Worker): Aufnahme beenden, Text umschreiben."""
         if self._recorder.is_recording and self._edit_text is not None:
             self._stop_recording()
 

@@ -154,9 +154,8 @@ def frontmost_app() -> FrontApp | None:
         return None
 
 
-# Höchstwartezeit für Fragen an die Vordergrund-App über die Bedienungshilfen (Sekunden). Läuft im
-# Tastatur-Event-Tap bei jedem Druck auf die Leertaste, muss also kurz bleiben.
-AX_TIMEOUT_S = 0.08
+# Höchstwartezeit für Fragen an die Vordergrund-App über die Bedienungshilfen (Sekunden).
+AX_TIMEOUT_S = 0.5
 
 
 def accessibility_trusted() -> bool:

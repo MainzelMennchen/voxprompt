@@ -177,18 +177,27 @@ def test_bearbeiten_fehler_fuegt_nichts_ein(ed, monkeypatch) -> None:
     assert rec["status"] == "llm_error" and rec["output"] is None
 
 
-def test_bearbeiten_nur_wenn_der_adapter_da_ist(ed, monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(app_mod.context, "selected_text", lambda: "markiert")
-    assert ed._edit_selection() is None                    # Endpoint-Backend: kein Adapterwechsel
+def test_bearbeiten_taste_prueft_adapter_berechtigung_und_markierung(ed, monkeypatch, tmp_path) -> None:
+    started = []
+    monkeypatch.setattr(ed, "_start_edit", started.append)
+    monkeypatch.setattr(app_mod.context, "accessibility_trusted", lambda: True)
+    monkeypatch.setattr(app_mod.context, "selected_text", lambda timeout=0: "markiert")
+    ed._begin_edit()                                       # Endpoint-Backend: kein Adapterwechsel
+    assert started == [] and "nicht verfügbar" in ed._notes[-1][0]
     from voxprompt.llm import InProcessLLM
 
     ed._mode_llms[Mode.PROMPT] = InProcessLLM("m")
     ed._mode_models[Mode.PROMPT] = str(tmp_path)
-    ed._edit_ready_at = (-1e9, False)
-    assert ed._edit_selection() is None                    # Ordner ohne edit_adapter
     (tmp_path / "edit_adapter").mkdir()
     (tmp_path / "edit_adapter" / "adapters.safetensors").write_bytes(b"x")
     ed._edit_ready_at = (-1e9, False)
-    assert ed._edit_selection() == "markiert"
-    ed._recorder.is_recording = True                       # läuft schon eine Aufnahme: nichts
-    assert ed._edit_selection() is None
+    monkeypatch.setattr(app_mod.context, "accessibility_trusted", lambda: False)
+    ed._begin_edit()
+    assert started == [] and "Bedienungshilfen" in ed._notes[-1][1]
+    monkeypatch.setattr(app_mod.context, "accessibility_trusted", lambda: True)
+    monkeypatch.setattr(app_mod.context, "selected_text", lambda timeout=0: None)
+    ed._begin_edit()
+    assert started == [] and ed._notes[-1][0] == "Kein Text markiert"
+    monkeypatch.setattr(app_mod.context, "selected_text", lambda timeout=0: "markiert")
+    ed._begin_edit()
+    assert started == ["markiert"]

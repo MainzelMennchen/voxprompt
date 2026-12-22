@@ -189,16 +189,25 @@ TEXTS: dict[str, dict[str, str]] = {
     "mode.prompt": {"de": "Prompt", "en": "Prompt"},
     "mode.edit": {"de": "Bearbeitet", "en": "Edited"},
 
-    # --- Bearbeiten (Leertaste halten bei markiertem Text) ---
+    # --- Bearbeiten (rechte ⌘ halten bei markiertem Text) ---
     "edit.ready.title": {"de": "Bearbeitet – ersetzen mit ⌘V",
                          "en": "Edited – replace with ⌘V"},
     "edit.failed.title": {"de": "Bearbeiten fehlgeschlagen", "en": "Editing Failed"},
+    "edit.no_selection.title": {"de": "Kein Text markiert", "en": "No Text Selected"},
+    "edit.no_selection.msg": {"de": "Text in einem Textfeld markieren, dann die rechte ⌘ halten und sprechen.",
+                              "en": "Select text in a text field, then hold right ⌘ and speak."},
+    "edit.unavailable.title": {"de": "Bearbeiten nicht verfügbar", "en": "Editing Unavailable"},
+    "edit.unavailable.msg": {"de": "Der Bearbeiten-Adapter fehlt noch (wird mit den Modellen geladen).",
+                             "en": "The edit adapter is missing (it is downloaded with the models)."},
+    "edit.no_access.msg": {"de": "voxprompt braucht die Berechtigung Bedienungshilfen, um markierten Text zu lesen.",
+                           "en": "voxprompt needs the Accessibility permission to read selected text."},
     "edit.failed.msg": {"de": "{error} (der markierte Text bleibt unverändert)",
                         "en": "{error} (the selected text stays unchanged)"},
 
     # --- Notch-Anzeige (kurz, passt in die Form) ---
     "island.recording": {"de": "Aufnahme", "en": "Recording"},
     "island.recording_edit": {"de": "Anweisung", "en": "Instruction"},
+    "island.no_selection": {"de": "Kein Text markiert", "en": "No text selected"},
     "island.ready": {"de": "Text bereit", "en": "Text ready"},
     "island.raw_ready": {"de": "Rohtext bereit", "en": "Raw text ready"},
     "island.no_speech": {"de": "Keine Sprache erkannt", "en": "No speech detected"},

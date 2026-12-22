@@ -27,10 +27,8 @@ obwohl Thread und Runloop weiterlaufen. Zwei Gegenmaßnahmen hier:
 pynput braucht die Berechtigung "Eingabeüberwachung" (Input Monitoring) für die
 App/den Terminal-Prozess, sonst kommen keine Tastenevents an.
 
-Bearbeiten-Modus (EditTrigger): Leertaste gedrückt halten, während in einem Textfeld Text markiert
-ist -> Aufnahme der Anweisung, Loslassen -> Stop. Dafür muss der Tap die Leertaste abfangen können
-(aktiver statt nur lauschender Tap, braucht "Bedienungshilfen"). Ein kurzer Druck tippt weiter ein
-Leerzeichen, ohne Markierung bleibt die Leertaste ganz unberührt.
+Bearbeiten-Modus (EditTrigger): rechte ⌘ allein gedrückt halten, während Text markiert ist ->
+Aufnahme der Anweisung, Loslassen -> Stop. Läuft im selben, nur lauschenden Listener.
 """
 
 from __future__ import annotations
@@ -44,11 +42,9 @@ from pynput import keyboard
 # Wie oft der Watchdog prüft, ob der Event-Tap noch aktiv ist (Sekunden).
 DEFAULT_WATCHDOG_INTERVAL = 2.0
 
-# Bearbeiten-Modus: so lange muss die Leertaste bei markiertem Text gehalten werden (Sekunden).
+# Bearbeiten-Modus: Taste und wie lange sie allein gehalten werden muss (Sekunden).
+DEFAULT_EDIT_KEY = "<cmd_r>"
 DEFAULT_EDIT_HOLD_S = 0.35
-SPACE_KEYCODE = 49
-# Kennung selbst erzeugter Tastenevents (kCGEventSourceUserData), damit der Tap sie durchlässt.
-_SYNTHETIC_MARK = 0x766F78  # "vox"
 
 
 def parse_key(spec: str) -> "keyboard.Key | keyboard.KeyCode":
@@ -77,119 +73,73 @@ def _safe(callback: Callable[[], None]) -> None:
 
 
 class EditTrigger:
-    """Leertaste halten bei markiertem Text -> Bearbeiten-Aufnahme (läuft im Event-Tap).
+    """Bearbeiten-Taste (Standard: rechte ⌘) gedrückt halten -> Bearbeiten-Aufnahme.
 
-    Zustände: "idle"; "pending" (Leertaste unten, Text markiert, Haltezeit läuft, Leertaste
-    zurückgehalten); "active" (Aufnahme läuft bis zum Loslassen).
-    - Kein markierter Text oder Leertaste mit ⌘/⌃/⌥/⇧: Event geht unverändert durch.
-    - Losgelassen vor Ablauf der Haltezeit: das zurückgehaltene Leerzeichen wird nachgeschickt (ersetzt
-      die Markierung wie gewohnt).
-    - Andere Taste während "pending" (schnelles Tippen): erst das Leerzeichen, dann diese Taste.
-    - Auto-Repeat der gehaltenen Leertaste wird verschluckt.
+    Nur lauschen, nichts abfangen (wie Push-to-Talk). Die Aufnahme startet erst, wenn die Taste
+    `hold_s` lang allein gehalten wurde: ⌘C, ⌘V & Co. mit der rechten ⌘ bleiben normale Kürzel.
+    `on_start()` läuft auf dem Worker-Thread und fragt dort die Markierung ab; Loslassen -> `on_stop()`.
 
-    `selection()` fragt die Markierung ab (context.selected_text) und muss schnell sein; `dispatch` reiht die
-    Callbacks auf dem Worker-Thread ein. `on_start(text)` bekommt den markierten Text.
+    Zustände: "idle"; "pending" (Taste unten, Haltezeit läuft); "active" (Aufnahme); "blocked"
+    (andere Taste kam dazu, also ein Kürzel: nichts tun bis zum Loslassen).
     """
 
     def __init__(
         self,
-        selection: Callable[[], "str | None"],
-        on_start: Callable[[str], None],
+        key: str,
+        on_start: Callable[[], None],
         on_stop: Callable[[], None],
         hold_s: float = DEFAULT_EDIT_HOLD_S,
-        post: Callable[[object], None] | None = None,
         timer_factory: Callable[..., threading.Timer] = threading.Timer,
     ) -> None:
-        self._selection = selection
+        self._target = parse_key(key)
         self._on_start = on_start
         self._on_stop = on_stop
         self.hold_s = hold_s
-        self._post = post or _post_event
         self._timer_factory = timer_factory
         self._dispatch: Callable[[Callable[[], None]], None] = _safe
         self._lock = threading.Lock()
         self._state = "idle"
-        self._text = ""
         self._timer: threading.Timer | None = None
 
     @property
     def state(self) -> str:
         return self._state
 
-    def intercept(self, event_type, event):  # noqa: ANN001, ANN201
-        """darwin_intercept von pynput: Event zurückgeben = durchlassen, None = verschlucken."""
-        try:
-            return self._intercept(event_type, event)
-        except Exception as exc:  # nie Tastatureingaben verlieren
-            print(f"[hotkeys] Bearbeiten-Auslöser: {exc}", flush=True)
-            return event
-
-    def _intercept(self, event_type, event):  # noqa: ANN001, ANN202
-        import Quartz as Q
-
-        if Q.CGEventGetIntegerValueField(event, Q.kCGEventSourceUserData) == _SYNTHETIC_MARK:
-            return event
-        if event_type not in (Q.kCGEventKeyDown, Q.kCGEventKeyUp):
-            return event
-        is_space = Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventKeycode) == SPACE_KEYCODE
-        down = event_type == Q.kCGEventKeyDown
+    def press(self, key) -> None:  # noqa: ANN001
         with self._lock:
-            state = self._state
-            if not is_space:
-                if state == "pending" and down:
-                    self._cancel_locked()
-                    self._post_space()
-                    self._post(_marked(Q.CGEventCreateCopy(event)))
-                    return None
-                return event
-            if down:
-                if state != "idle":
-                    return None   # Auto-Repeat der gehaltenen Leertaste
-                mods = (Q.kCGEventFlagMaskCommand | Q.kCGEventFlagMaskControl
-                        | Q.kCGEventFlagMaskAlternate | Q.kCGEventFlagMaskShift)
-                if Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventAutorepeat) or (
-                        Q.CGEventGetFlags(event) & mods):
-                    return event
-                text = self._selection()
-                if not text:
-                    return event
-                self._state, self._text = "pending", text
-                self._timer = self._timer_factory(self.hold_s, self._fire)
-                self._timer.daemon = True
-                self._timer.start()
-                return None
-            if state == "pending":
+            if key == self._target:
+                if self._state == "idle":
+                    self._state = "pending"
+                    self._timer = self._timer_factory(self.hold_s, self._fire)
+                    self._timer.daemon = True
+                    self._timer.start()
+                return   # Auto-Repeat
+            if self._state == "pending":
                 self._cancel_locked()
-                self._post_space()
-                return None
-            if state == "active":
-                self._state = "idle"
-                self._dispatch(self._on_stop)
-                return None
-            return event
+                self._state = "blocked"
+
+    def release(self, key) -> None:  # noqa: ANN001
+        if key != self._target:
+            return
+        with self._lock:
+            was = self._state
+            self._cancel_locked()
+        if was == "active":
+            self._dispatch(self._on_stop)
 
     def _fire(self) -> None:
-        """Haltezeit abgelaufen (Timer-Thread): Aufnahme starten."""
+        """Haltezeit abgelaufen (Timer-Thread): Bearbeiten starten."""
         with self._lock:
             if self._state != "pending":
                 return
             self._state, self._timer = "active", None
-            text = self._text
-        self._dispatch(lambda: self._on_start(text))
+        self._dispatch(self._on_start)
 
     def _cancel_locked(self) -> None:
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
-        self._state, self._text = "idle", ""
-
-    def _post_space(self) -> None:
-        import Quartz as Q
-
-        for down in (True, False):
-            ev = Q.CGEventCreateKeyboardEvent(None, SPACE_KEYCODE, down)
-            Q.CGEventSetFlags(ev, 0)
-            self._post(_marked(ev))
+        self._state = "idle"
 
     def reset(self) -> None:
         """Nach verlorenen Events (Tap-Timeout): eine laufende Aufnahme beenden, Zustand zurück."""
@@ -198,19 +148,6 @@ class EditTrigger:
             self._cancel_locked()
         if was_active:
             self._dispatch(self._on_stop)
-
-
-def _marked(event):  # noqa: ANN001, ANN202
-    import Quartz as Q
-
-    Q.CGEventSetIntegerValueField(event, Q.kCGEventSourceUserData, _SYNTHETIC_MARK)
-    return event
-
-
-def _post_event(event) -> None:  # noqa: ANN001
-    import Quartz as Q
-
-    Q.CGEventPost(Q.kCGHIDEventTap, event)
 
 
 class _TapListener(keyboard.Listener):
@@ -322,6 +259,8 @@ class HotkeyListener:
         canonical = self._canonical(key)
         for hotkey in self._hotkeys:
             hotkey.press(canonical)
+        if self._edit is not None:
+            self._edit.press(key)
         if self._matches(key) and not self._held:
             self._held = True
             if self._mode == "toggle":
@@ -334,6 +273,8 @@ class HotkeyListener:
         canonical = self._canonical(key)
         for hotkey in self._hotkeys:
             hotkey.release(canonical)
+        if self._edit is not None:
+            self._edit.release(key)
         if self._matches(key):
             self._held = False
             if self._mode == "hold":
@@ -396,20 +337,9 @@ class HotkeyListener:
         self._stopping.clear()
         self._worker = threading.Thread(target=self._work, daemon=True, name="voxprompt-hotkeys")
         self._worker.start()
-        extra = {}
-        if self._edit is not None:
-            # Aktiver Tap (darf die Leertaste zurückhalten). Ohne "Bedienungshilfen" ließe macOS ihn
-            # gar nicht erst anlegen, und Push-to-Talk wäre mit weg -> dann nur lauschen.
-            from voxprompt import context
-
-            if context.accessibility_trusted():
-                extra["darwin_intercept"] = self._edit.intercept
-            else:
-                print("[hotkeys] Bearbeiten mit der Leertaste aus: Bedienungshilfen fehlen", flush=True)
         self._listener = _TapListener(
             on_press=self._on_press,
             on_release=self._on_release,
-            **extra,
         )
         self._listener.start()
         if self._watchdog_interval > 0:
