@@ -168,40 +168,63 @@ def accessibility_trusted() -> bool:
         return False
 
 
-def selected_text(timeout: float = AX_TIMEOUT_S) -> str | None:
-    """Markierter Text im fokussierten, bearbeitbaren Textfeld der Vordergrund-App, sonst None.
+def selected_text(timeout: float = AX_TIMEOUT_S) -> tuple[str | None, str]:
+    """Markierter Text der Vordergrund-App über die Bedienungshilfen (AXSelectedText).
 
-    Über die Bedienungshilfen (AXSelectedText). Nur bearbeitbare Felder zählen, denn das Ergebnis ersetzt
-    die Markierung; markierter Text auf einer Webseite oder in einem PDF startet nichts. Apps, die ihre
-    Markierung nicht über die Bedienungshilfen melden (manche Electron-Apps), liefern None. Die eigene App
-    (Prüffenster) ist ausgenommen.
+    Rückgabe: (Text oder None, Grund fürs Log). Der Grund enthält nie den Text selbst, nur App und
+    Schritt. Viele Apps (Browser, Electron) melden ihre Markierung nicht so; dann hilft copy_selection().
+    Die eigene App (Prüffenster) ist ausgenommen.
     """
     try:
         from AppKit import NSWorkspace
 
         front = NSWorkspace.sharedWorkspace().frontmostApplication()
-        if front is None or int(front.processIdentifier()) == os.getpid():
-            return None
+        if front is None:
+            return None, "keine Vordergrund-App"
+        bid = str(front.bundleIdentifier() or "?")
+        if int(front.processIdentifier()) == os.getpid():
+            return None, "eigene App"
         import ApplicationServices as AX
 
         app = AX.AXUIElementCreateApplication(int(front.processIdentifier()))
         AX.AXUIElementSetMessagingTimeout(app, timeout)
         err, el = AX.AXUIElementCopyAttributeValue(app, AX.kAXFocusedUIElementAttribute, None)
         if err or el is None:
-            return None
+            return None, f"{bid}: kein fokussiertes Element (AX {err})"
         AX.AXUIElementSetMessagingTimeout(el, timeout)
+        _e, role = AX.AXUIElementCopyAttributeValue(el, AX.kAXRoleAttribute, None)
         err, text = AX.AXUIElementCopyAttributeValue(el, AX.kAXSelectedTextAttribute, None)
         if err or not text or not str(text).strip():
-            return None
-        editable = False
-        for attr in (AX.kAXSelectedTextAttribute, AX.kAXValueAttribute):
-            err, settable = AX.AXUIElementIsAttributeSettable(el, attr, None)
-            if not err and settable:
-                editable = True
-                break
-        return str(text) if editable else None
-    except Exception:
-        return None
+            return None, f"{bid}/{role}: keine Markierung über Bedienungshilfen (AX {err})"
+        return str(text), f"{bid}/{role}: Bedienungshilfen"
+    except Exception as exc:
+        return None, f"Fehler: {exc}"
+
+
+def copy_selection(wait_s: float = 0.4) -> str | None:
+    """Markierung per ⌘C holen (Fallback für Apps ohne AXSelectedText). None, wenn nichts kopiert wurde.
+
+    Ändert sich die Zwischenablage nicht, war nichts markiert. Die alte Zwischenablage bleibt dann, wie sie
+    war; nach einem Treffer liegt der markierte Text darin (das Ergebnis ersetzt ihn später ohnehin).
+    """
+    import time
+
+    from AppKit import NSPasteboard, NSPasteboardTypeString
+    from pynput.keyboard import Controller, Key
+
+    pb = NSPasteboard.generalPasteboard()
+    before = pb.changeCount()
+    kb = Controller()
+    with kb.pressed(Key.cmd):
+        kb.press("c")
+        kb.release("c")
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        time.sleep(0.03)
+        if pb.changeCount() != before:
+            text = pb.stringForType_(NSPasteboardTypeString)
+            return str(text) if text and str(text).strip() else None
+    return None
 
 
 def browser_url(bundle_id: str, timeout: float = 1.0) -> str | None:

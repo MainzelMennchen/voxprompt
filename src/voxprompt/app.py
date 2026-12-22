@@ -1063,7 +1063,12 @@ class VoxPromptApp(rumps.App):
         if not context.accessibility_trusted():
             self._notify(self._t("edit.unavailable.title"), self._t("edit.no_access.msg"))
             return
-        text = context.selected_text(timeout=0.5)
+        text, why = context.selected_text(timeout=0.5)
+        if not text and why != "eigene App":
+            text = context.copy_selection()
+            why += " -> ⌘C " + ("ok" if text else "leer")
+        print(f"[voxprompt] Bearbeiten, Markierung: {why}" + (f" ({len(text)} Zeichen)" if text else ""),
+              flush=True)
         if not text:
             self._notify(self._t("edit.no_selection.title"), self._t("edit.no_selection.msg"))
             self._island_note("island.no_selection")

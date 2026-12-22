@@ -181,7 +181,8 @@ def test_bearbeiten_taste_prueft_adapter_berechtigung_und_markierung(ed, monkeyp
     started = []
     monkeypatch.setattr(ed, "_start_edit", started.append)
     monkeypatch.setattr(app_mod.context, "accessibility_trusted", lambda: True)
-    monkeypatch.setattr(app_mod.context, "selected_text", lambda timeout=0: "markiert")
+    monkeypatch.setattr(app_mod.context, "selected_text", lambda timeout=0: ("markiert", "x"))
+    monkeypatch.setattr(app_mod.context, "copy_selection", lambda: None)
     ed._begin_edit()                                       # Endpoint-Backend: kein Adapterwechsel
     assert started == [] and "nicht verfügbar" in ed._notes[-1][0]
     from voxprompt.llm import InProcessLLM
@@ -195,9 +196,12 @@ def test_bearbeiten_taste_prueft_adapter_berechtigung_und_markierung(ed, monkeyp
     ed._begin_edit()
     assert started == [] and "Bedienungshilfen" in ed._notes[-1][1]
     monkeypatch.setattr(app_mod.context, "accessibility_trusted", lambda: True)
-    monkeypatch.setattr(app_mod.context, "selected_text", lambda timeout=0: None)
+    monkeypatch.setattr(app_mod.context, "selected_text", lambda timeout=0: (None, "app: keine Markierung"))
     ed._begin_edit()
     assert started == [] and ed._notes[-1][0] == "Kein Text markiert"
-    monkeypatch.setattr(app_mod.context, "selected_text", lambda timeout=0: "markiert")
+    monkeypatch.setattr(app_mod.context, "copy_selection", lambda: "per Kopieren")   # Fallback ⌘C
     ed._begin_edit()
-    assert started == ["markiert"]
+    assert started == ["per Kopieren"]
+    monkeypatch.setattr(app_mod.context, "selected_text", lambda timeout=0: ("markiert", "app: AX"))
+    ed._begin_edit()
+    assert started == ["per Kopieren", "markiert"]
