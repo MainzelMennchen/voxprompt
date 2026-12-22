@@ -98,6 +98,23 @@ def test_cmd_k_erzeugt_im_anderen_modus_und_protokolliert_fuer_laya(v, monkeypat
     assert rec["type"] == "review" and rec["mode"] == "cleanup" and not rec["changed"]
 
 
+def test_cmd_k_nimmt_immer_das_gesprochene_original(v, monkeypatch) -> None:
+    """Hin und her wechseln: Eingabe ist jedes Mal das Transkript, nie der Text im Fenster."""
+    v._last = dict(v._last, transcript="das gesprochene original", language="de")
+    seen = []
+
+    def process(mode, text, *_a, **_k):
+        seen.append((mode, text))
+        return f"Ergebnis {len(seen)}"
+    monkeypatch.setattr(app_mod.modes, "process", process)
+    v._review_win = _FakeWin()
+    for _ in range(3):
+        v._review_switch()
+        v._service_review()
+    assert seen == [(m, "das gesprochene original") for m in (Mode.CLEANUP, Mode.PROMPT, Mode.CLEANUP)]
+    assert v._last["transcript"] == "das gesprochene original"
+
+
 def test_cmd_k_fehler_gibt_das_fenster_wieder_frei(v, monkeypatch) -> None:
     v._last = dict(v._last, transcript="x", language="de")
 
