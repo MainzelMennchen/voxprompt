@@ -205,6 +205,19 @@ def test_e4b_v3c_lange_prompt_diktate_nutzen_stil_c() -> None:
     assert llm.calls[4][0] == load_prompt("e4b_v3c_prompt_de")
 
 
+def test_e4b_v4_eigener_prompt_und_adapter_nur_im_prompt_modus() -> None:
+    llm = FakeLLM("ok")
+    process(Mode.PROMPT, "kurz", llm, language="de", prompt_set="e4b-v4", request_overrides={"adapter": "prompt_adapter"})
+    process(Mode.PROMPT, " ".join(["wort"] * 40), llm, language="en", prompt_set="e4b-v4", glossary=["Claude"],
+            request_overrides={"adapter": "prompt_adapter"})
+    process(Mode.CLEANUP, "ähm hallo", llm, language="de", prompt_set="e4b-v4")
+    assert llm.calls[0][0] == load_prompt("e4b_v4_prompt_de")
+    assert "Der erste Absatz sagt direkt" in llm.calls[0][0]
+    assert llm.calls[1][0].startswith(load_prompt("e4b_v4_prompt_en") + "\n\nFachwörter des Sprechers: Claude.")
+    assert llm.calls[2][0] == load_prompt("e4b_clean")
+    assert [k.get("adapter") for k in llm.kwargs] == ["prompt_adapter", "prompt_adapter", None]
+
+
 def test_default_prompt_satz_bleibt_unveraendert() -> None:
     llm = FakeLLM("ok")
     process(Mode.CLEANUP, "x", llm, language="en")

@@ -49,7 +49,7 @@ prompt_backend = "inprocess"
 # Per-Modus Modell-Override (nur für endpoint-Backend). Wenn leer, wird das
 # globale llm_model genutzt. Modellname muss dem im LM Studio geladenen Modell
 # entsprechen (GET /v1/models).
-cleanup_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v3c2-q4"
+cleanup_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v4-q4"
 # Kein cleanup_reasoning_effort: Unsloth Desktop reicht
 # chat_template_kwargs.enable_thinking=false durch (siehe disable_thinking weiter
 # unten), und bei abgeschaltetem Thinking überspringt das Qwen-Template den
@@ -63,13 +63,14 @@ cleanup_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v3c2-q4"
 # NICHT "MainzelMennchen/prompt-tuner-8b". Das HF-Backup ist ein ÄLTERER Fuse und
 # verhält sich anders (Meta-Text „Optimiere den folgenden Prompt…" statt des
 # fertigen Prompts). Verglichen 2026-08-26, siehe CLAUDE.md.
-prompt_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v3c2-q4"
+prompt_model = "/Users/erik/dev/voxprompt-e4b-data/models/e4b-v4-q4"
 # System-Prompts: "default" (prompts/cleanup*.md, prompt_builder.md), "e4b" oder
 # "e4b-v22" (die Trainings-Prompts des jeweiligen E4B-Finetunes, byte-genau; Pflicht
 # für das Modell, "e4b-v22" gehört zu e4b-v22-8bit und e4b-v23-8bit, "e4b-v24" zu e4b-v24-8bit, e4b-v25-8bit und e4b-v3-8bit). Die
 # Sprachwahl DE/EN bestimmt im Prompt-Modus die Sprache des erzeugten Prompts.
 # 2026-12-19: "e4b-v3c" = wie "e4b-v24", lange Prompt-Diktate mit Stil C (ganze Sätze, nichts weggekürzt).
-system_prompts = "e4b-v3c"
+# 2026-12-23: "e4b-v4" = Stil D, eigener Prompt-Adapter (prompt_adapter weiter unten), Bereinigen unverändert.
+system_prompts = "e4b-v4"
 # Das E4B wurde mit dem Standard-Chat-Template trainiert (Gemma 4 setzt dabei den
 # <|think|>-Marker) und antwortet trotzdem direkt. Damit die App exakt das Format aus
 # Training und Eval schickt, hier KEIN enable_thinking=false (gilt nur in-process;
@@ -78,6 +79,10 @@ inprocess_disable_thinking = false
 # Bearbeiten (Leertaste halten bei markiertem Text): eigener Adapter im Ordner des Prompt-Modells,
 # getauscht im geladenen Modell (~1 ms, kein zweites Modell im Speicher). Leer = Bearbeiten aus.
 edit_adapter = "edit_adapter"
+# Eigener Adapter nur für den Prompt-Modus (2026-12-23, v4p2, Stil D: Auftrag zuerst), Unterordner des Modells.
+# Gehört zu system_prompts = "e4b-v4". Leer = der Prompt-Modus nutzt den mitgelieferten Adapter ("e4b-v3c").
+# Zurück auf v3c2: *_model auf ".../models/e4b-v3c2-q4", system_prompts = "e4b-v3c", prompt_adapter = "".
+prompt_adapter = "prompt_adapter"
 # Request-Parameter für den Prompt-Modus. temperature = 1.0 ist der Wert, den das
 # Modell selbst empfiehlt: die GGUF-Metadaten führen general.sampling.temp = 1.0
 # (dazu top_p 0.95, top_k 20), und Unsloth Desktop hat für dieses Modell ebenfalls

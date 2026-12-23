@@ -95,11 +95,20 @@ _E4B_LONG = {
     "e4b-v3c": {(Mode.PROMPT, "de"): "e4b_v3c_prompt_de", (Mode.PROMPT, "en"): "e4b_v3c_prompt_en"},
 }
 LONG_WORDS = 25
+# Prompt-Satz "e4b-v4" (2026-12-23, Stil D): eigener Adapter nur für den Prompt-Modus ([llm] prompt_adapter,
+# voxprompt-e4b-data/prompts/v4/, byte-genau): der Auftrag steht vorn, dann Hintergrund und Anforderungen.
+# Ein Prompt für alle Längen. Bereinigen bleibt beim mitgelieferten Adapter und seinem Trainings-Prompt.
+_E4B_V4_PROMPTS = {
+    (Mode.CLEANUP, "de"): "e4b_clean",
+    (Mode.CLEANUP, "en"): "e4b_clean",
+    (Mode.PROMPT, "de"): "e4b_v4_prompt_de",
+    (Mode.PROMPT, "en"): "e4b_v4_prompt_en",
+}
 _E4B_SETS = {"e4b": _E4B_PROMPTS, "e4b-v22": _E4B_V22_PROMPTS, "e4b-v24": _E4B_V24_PROMPTS,
-             "e4b-v3c": _E4B_V3C_PROMPTS}
+             "e4b-v3c": _E4B_V3C_PROMPTS, "e4b-v4": _E4B_V4_PROMPTS}
 PROMPT_SETS = ("default", *_E4B_SETS)
 # Prompt-Sätze, deren Modell mit Fachwortliste im Systemprompt trainiert ist (glossary.SUFFIX).
-GLOSSARY_SETS = {"e4b-v3c"}
+GLOSSARY_SETS = {"e4b-v3c", "e4b-v4"}
 
 
 @lru_cache(maxsize=None)
@@ -134,7 +143,8 @@ def process(
     (temperature/max_tokens/timeout — z. B. die Trainings-Parameter des Prompt-Tuners).
     prompt_set: "default" (prompts/cleanup*.md, prompt_builder.md), "e4b",
     "e4b-v22" oder "e4b-v24" (die Trainings-Prompts des jeweiligen Gemma-E4B-Finetunes, siehe _E4B_SETS),
-    "e4b-v3c" (wie "e4b-v24", lange Prompt-Diktate mit dem Stil-C-Prompt, siehe _E4B_LONG).
+    "e4b-v3c" (wie "e4b-v24", lange Prompt-Diktate mit dem Stil-C-Prompt, siehe _E4B_LONG),
+    "e4b-v4" (Stil D, braucht den Prompt-Adapter: request_overrides["adapter"], in app.py aus [llm] prompt_adapter).
     glossary: Fachwörter des Sprechers; bei Prompt-Sätzen aus GLOSSARY_SETS an den Systemprompt gehängt.
     """
     if mode == Mode.RAW:

@@ -288,6 +288,8 @@ class VoxPromptApp(rumps.App):
                 "max_tokens": "prompt_max_tokens",
                 "timeout": "prompt_timeout_seconds",
                 "reasoning_effort": "prompt_reasoning_effort",
+                # eigener Adapter für den Prompt-Modus (Unterordner des Modells wie edit_adapter), nur in-process
+                "adapter": "prompt_adapter",
             }),
         ):
             overrides = {
@@ -1235,6 +1237,8 @@ class VoxPromptApp(rumps.App):
             }[mode]
             model_for_mode = self._mode_models.get(mode)
             rec["llm"] = {"model": model_for_mode, "prompt_set": self._prompt_set}
+            if adapter := self._mode_request_overrides.get(mode, {}).get("adapter"):
+                rec["llm"]["adapter"] = adapter
             t0 = time.monotonic()
             try:
                 final = modes.process(
