@@ -227,6 +227,57 @@ def copy_selection(wait_s: float = 0.4) -> str | None:
     return None
 
 
+def clipboard_count() -> int:
+    """Änderungszähler der Zwischenablage (liest den Inhalt nicht)."""
+    from AppKit import NSPasteboard
+
+    return int(NSPasteboard.generalPasteboard().changeCount())
+
+
+def clipboard_text() -> str | None:
+    from AppKit import NSPasteboard, NSPasteboardTypeString
+
+    text = NSPasteboard.generalPasteboard().stringForType_(NSPasteboardTypeString)
+    return str(text) if text and str(text).strip() else None
+
+
+class ClipboardWatch:
+    """Merkt sich, wann und in welcher App sich die Zwischenablage zuletzt geändert hat (nie den Inhalt).
+
+    Programme im Terminal (Claude Code im Vollbild, herdr, tmux) markieren oft selbst. Das Terminal kennt diese
+    Markierung nicht, weder über die Bedienungshilfen noch per ⌘C. Sie kopieren sie aber beim Loslassen der Maus.
+    Eine frische Änderung, während das Terminal vorn war, ist deshalb die Markierung.
+    """
+
+    MAX_AGE_S = 60.0
+    # Laya-Kategorien, in denen Terminalprogramme laufen (bei Cursor/VS Code im eingebauten Terminal)
+    CATEGORIES = ("Terminal", "Cursor", "VS Code")
+
+    def __init__(self) -> None:
+        self._count: int | None = None
+        self._at = -1e9
+        self._bundle = ""
+
+    def tick(self, count: int, now: float, front=frontmost_app) -> None:
+        """Regelmäßig aufrufen; die Vordergrund-App wird nur bei einer Änderung gefragt."""
+        if count == self._count:
+            return
+        first, self._count = self._count is None, count
+        if first:   # Stand beim Start: Alter unbekannt
+            return
+        app = front()
+        self._at, self._bundle = now, app.bundle_id if app else ""
+
+    def own_write(self, count: int) -> None:
+        """voxprompt hat selbst kopiert: das ist nie eine Markierung."""
+        self._count, self._at, self._bundle = count, -1e9, ""
+
+    def fresh(self, bundle_id: str, count: int, now: float) -> bool:
+        """True, wenn die Zwischenablage die Markierung eines Programms im Terminal `bundle_id` enthält."""
+        return (APP_NAMES.get(bundle_id) in self.CATEGORIES and bundle_id == self._bundle and count == self._count
+                and now - self._at <= self.MAX_AGE_S)
+
+
 def browser_url(bundle_id: str, timeout: float = 1.0) -> str | None:
     """URL des aktiven Tabs per AppleScript; None bei Fehler/Timeout/fehlender Erlaubnis."""
     script = BROWSERS.get(bundle_id)

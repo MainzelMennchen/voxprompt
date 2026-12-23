@@ -222,3 +222,53 @@ def test_bearbeiten_taste_prueft_adapter_berechtigung_und_markierung(ed, monkeyp
     monkeypatch.setattr(app_mod.context, "selected_text", lambda timeout=0: ("markiert", "app: AX"))
     ed._begin_edit()
     assert started == ["per Kopieren", "markiert"]
+
+
+def test_markierung_eines_programms_im_terminal_kommt_aus_der_zwischenablage(ed, monkeypatch) -> None:
+    """Claude Code im Vollbild markiert selbst: das Terminal meldet nichts, der Text ist aber schon kopiert."""
+    ctx = app_mod.context
+    term, code = ctx.FrontApp("Terminal", "com.apple.Terminal"), ctx.FrontApp("VS Code", "com.microsoft.VSCode")
+    state = {"front": term, "count": 5, "text": "alt", "cmd_c": None}
+    started: list = []
+    monkeypatch.setattr(ed, "_start_edit", started.append)
+    monkeypatch.setattr(ed, "_edit_available", lambda: True)
+    monkeypatch.setattr(ctx, "accessibility_trusted", lambda: True)
+    monkeypatch.setattr(ctx, "selected_text", lambda timeout=0: (None, "AX 0"))
+    monkeypatch.setattr(ctx, "frontmost_app", lambda: state["front"])
+    monkeypatch.setattr(ctx, "clipboard_count", lambda: state["count"])
+    monkeypatch.setattr(ctx, "clipboard_text", lambda: state["text"])
+    monkeypatch.setattr(ctx, "copy_selection", lambda: state["cmd_c"])
+    ed._clip_watch = w = ctx.ClipboardWatch()
+    tick = lambda: w.tick(state["count"], app_mod.time.monotonic(), front=lambda: state["front"])  # noqa: E731
+    tick()
+    ed._begin_edit()
+    assert started == []                                    # Inhalt vom Start: Alter unbekannt
+    state.update(count=6, text="im Terminal markiert")
+    tick()
+    ed._begin_edit()
+    assert started == ["im Terminal markiert"]
+    ed._to_clipboard("eigenes Ergebnis")                    # voxprompts eigener Text ist nie eine Markierung
+    ed._begin_edit()
+    assert len(started) == 1
+    state.update(count=7, text="im Editor kopiert", front=code, cmd_c="im Editor markiert")
+    tick()
+    ed._begin_edit()
+    assert started[-1] == "im Editor markiert"              # Cursor/VS Code: ⌘C geht vor
+    state["cmd_c"] = None
+    ed._begin_edit()
+    assert started[-1] == "im Editor kopiert"               # eingebautes Terminal
+    state["front"] = term
+    ed._begin_edit()
+    assert len(started) == 3                                # in einer anderen App kopiert
+
+
+def test_clipboard_watch_vergisst_alte_und_fremde_kopien() -> None:
+    ctx = app_mod.context
+    word, term = ctx.FrontApp("Word", "com.microsoft.Word"), ctx.FrontApp("Terminal", "com.apple.Terminal")
+    w = ctx.ClipboardWatch()
+    w.tick(1, 0.0, front=lambda: term)
+    w.tick(2, 10.0, front=lambda: term)
+    assert w.fresh("com.apple.Terminal", 2, 60.0) and not w.fresh("com.apple.Terminal", 2, 71.0)
+    assert not w.fresh("com.apple.Terminal", 3, 11.0)       # inzwischen noch etwas anderes kopiert
+    w.tick(3, 20.0, front=lambda: word)
+    assert not w.fresh("com.microsoft.Word", 3, 21.0)       # normale Apps: nur echte Markierung zählt

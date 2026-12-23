@@ -262,6 +262,7 @@ class VoxPromptApp(rumps.App):
         self._edit_adapter = (llm_cfg.get("edit_adapter", modes.EDIT_ADAPTER) or "").strip()
         self._edit_text: str | None = None          # markierter Text der laufenden Bearbeiten-Aufnahme
         self._edit_ready_at: tuple[float, bool] = (-1e9, False)   # (geprüft um, Adapter da)
+        self._clip_watch = context.ClipboardWatch()
 
         # Satz der System-Prompts: "default" (prompts/cleanup*.md, prompt_builder.md)
         # oder "e4b" / "e4b-v22" (Trainings-Prompts des Gemma-E4B-Finetunes, siehe modes.py).
@@ -809,7 +810,7 @@ class VoxPromptApp(rumps.App):
                 return
             print(f"[voxprompt] Korrektur: {last['mode'].value} -> {new_mode.value}", flush=True)
             if in_review:
-                output.to_clipboard(final)   # wie bei _deliver: nie etwas verlieren
+                self._to_clipboard(final)   # wie bei _deliver: nie etwas verlieren
                 with self._review_lock:
                     self._review_replace = {"id": last["id"], "text": final, "mode": new_mode}
             else:
@@ -1067,8 +1068,16 @@ class VoxPromptApp(rumps.App):
             return
         text, why = context.selected_text(timeout=0.5)
         if not text and why != "eigene App":
-            text = context.copy_selection()
-            why += " -> ⌘C " + ("ok" if text else "leer")
+            # Programme im Terminal markieren selbst und kopieren beim Loslassen (context.ClipboardWatch). In
+            # Cursor/VS Code zählt zuerst ⌘C: dort kann die Zwischenablage auch etwas Älteres aus dem Editor sein.
+            terminal, copied = self._terminal_selection()
+            text = copied if terminal else None
+            if not text:
+                text = context.copy_selection()
+                why += " -> ⌘C " + ("ok" if text else "leer")
+            if not text or text is copied:
+                text = copied
+                why += " -> vom Programm im Terminal kopiert" if text else ""
         print(f"[voxprompt] Bearbeiten, Markierung: {why}" + (f" ({len(text)} Zeichen)" if text else ""),
               flush=True)
         if not text:
@@ -1076,6 +1085,22 @@ class VoxPromptApp(rumps.App):
             self._island_note("island.no_selection")
             return
         self._start_edit(text)
+
+    def _terminal_selection(self) -> tuple[bool, str | None]:
+        """(reine Terminal-App?, Text, den ein Programm darin gerade beim Markieren kopiert hat, sonst None)."""
+        front = context.frontmost_app()
+        if front is None:
+            return False, None
+        terminal = context.APP_NAMES.get(front.bundle_id) == "Terminal"
+        count, now = context.clipboard_count(), time.monotonic()
+        self._clip_watch.tick(count, now)   # die Änderung kann jünger sein als der letzte Takt
+        return terminal, context.clipboard_text() if self._clip_watch.fresh(front.bundle_id, count, now) else None
+
+    def _to_clipboard(self, text: str) -> None:
+        """Eigenes Ergebnis in die Zwischenablage; es gilt nie als Markierung."""
+        output.to_clipboard(text)
+        with contextlib.suppress(Exception):
+            self._clip_watch.own_write(context.clipboard_count())
 
     def _start_edit(self, text: str) -> None:
         """Markierung geholt (Hotkey-Worker): Aufnahme der Anweisung starten."""
@@ -1329,7 +1354,7 @@ class VoxPromptApp(rumps.App):
 
         kind: "done" (Haken an der Notch) oder "raw" (Rohtext, LLM ausgefallen).
         """
-        output.to_clipboard(text)  # auch mit Prüffenster: so geht nie etwas verloren
+        self._to_clipboard(text)  # auch mit Prüffenster: so geht nie etwas verloren
         print(f"[voxprompt] Ergebnis ({mode.value}) in Zwischenablage: {applog.text_for_log(text)}",
               flush=True)
         if self._review:
@@ -1439,7 +1464,7 @@ class VoxPromptApp(rumps.App):
             self._show_ready(info)   # ursprüngliches Ergebnis liegt in der Zwischenablage
             return
         orig = info["text"]
-        output.to_clipboard(text)
+        self._to_clipboard(text)
         added: list[str] = []
         if terms:
             try:
@@ -1649,6 +1674,8 @@ class VoxPromptApp(rumps.App):
 
     def _refresh_ui(self, _timer: "rumps.Timer") -> None:
         idle = not self._downloading and not self._recorder.is_recording and not self._processing
+        with contextlib.suppress(Exception):   # nur der Zähler, nie der Inhalt
+            self._clip_watch.tick(context.clipboard_count(), time.monotonic())
 
         # Icon bestimmen: bereit (Mikrofon), Aufnahme (Pegelbalken), Verarbeitung
         # (Denkwolke, für alle Phasen gleich). Nur der seltene Download zeigt Text.

@@ -283,7 +283,7 @@ GitHub. For a signed build, `[updates] feed_url` points to a small JSON file
 
 ### Edit: rewrite selected text
 
-Select text in a text field, **hold the right ⌘ key on its own**, say what should happen ("make this more formal",
+Select text, **hold the right ⌘ key on its own**, say what should happen ("make this more formal",
 "shorten it to two sentences", "turn this into bullet points", "translate this into German") and let
 go. The rewritten text goes to the review window (or the clipboard); ↩ or ⌘V replaces the selection.
 Shortcuts with the right ⌘ (⌘C, ⌘V …) stay shortcuts: recording only starts after the key has been
@@ -291,9 +291,10 @@ held on its own for 0.35 s. If nothing is selected, a notification says so.
 
 Behind it is a separate LoRA adapter for the same language model (`4bit/edit_adapter` in
 `MainzelMennchen/voxprompt-e4b`). The app only swaps the adapter weights inside the loaded model
-(~1 ms); no second model is loaded. Works in apps that report their selection through Accessibility
-(Mail, Notes, TextEdit, text fields in Safari, most native apps); not in Terminal and some Electron
-apps. Configure with `[hotkeys] edit_key` and `edit_hold_seconds`; turn it off with
+(~1 ms); no second model is loaded. The selection comes from Accessibility, or via ⌘C in apps that do not
+report it (browsers, Word, Electron apps). Terminal programs that handle the mouse themselves (Claude
+Code in fullscreen, herdr, tmux) copy what you select; voxprompt then takes that copy if it is less than
+a minute old. There, the result is pasted at the cursor and does not replace the old text. Configure with `[hotkeys] edit_key` and `edit_hold_seconds`; turn it off with
 `edit_key = ""`.
 
 Two more shortcuts help improve the models with real use:
