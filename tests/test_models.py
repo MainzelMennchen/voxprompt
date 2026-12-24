@@ -105,7 +105,8 @@ def test_bundle_config_laedt_e4b_und_laya() -> None:
     }
     for spec in req.values():  # fester Modellstand je App-Version
         assert len(models.parse_spec(spec)[2] or "") == 40, spec
-    assert cfg["llm"]["system_prompts"] == "e4b-v3c"
+    # Prompt-Satz und Prompt-Adapter gehören zusammen (Stil D läuft nur mit dem eigenen Adapter)
+    assert (cfg["llm"]["system_prompts"], cfg["llm"]["prompt_adapter"]) == ("e4b-v4", "prompt_adapter")
     assert cfg["logging"]["dictation_log"] == "" and cfg["logging"]["training_log"] == ""
 
 
