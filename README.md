@@ -10,13 +10,44 @@ Local push-to-talk dictation tool for macOS. German-primary with English
 code-switching: local speech recognition (NVIDIA Parakeet, via parakeet-mlx) and local LLM post-processing
 that decides by itself whether a dictation is text to clean up or a prompt for an AI.
 
-## Start
+## Install
 
-```bash
-uv run voxprompt
-```
+You need a Mac with Apple Silicon (M1 or newer), macOS 13 or later, about 10 GB of free disk space and
+preferably 16 GB RAM. There are no prebuilt downloads on GitHub: build the app yourself (a few commands),
+or use a DMG someone gave you.
 
-A microphone icon appears in the menu bar; use **Quit** (German: Beenden) to exit.
+### Build it yourself
+
+1. Install [Homebrew](https://brew.sh) if you do not have it, then uv: `brew install uv`
+2. Get the code and build the app (uv fetches Python and all libraries by itself):
+
+   ```bash
+   git clone https://github.com/MainzelMennchen/voxprompt.git
+   cd voxprompt
+   ./scripts/build_app.sh
+   ```
+
+3. Move `dist/voxprompt.app` into the Applications folder: `cp -R dist/voxprompt.app /Applications/`
+4. Open voxprompt and continue with [First steps](#first-steps).
+
+### From a DMG
+
+1. Open the DMG and drag **voxprompt.app** into the Applications folder.
+2. Open voxprompt. The app is not notarized by Apple, so macOS blocks it the first time. Close the message, go to
+   *System Settings → Privacy & Security*, scroll down and click **Open Anyway** next to "voxprompt".
+3. Continue with [First steps](#first-steps).
+
+### First steps
+
+1. **Load the models:** on first launch the app downloads its models by itself (just under 8 GB, once). The
+   progress is shown in the menu bar; wait for "Models Ready".
+2. **Grant permissions** for voxprompt under *System Settings → Privacy & Security*: Microphone, Input Monitoring
+   and Accessibility ([what they are for](#macos-permissions-required-otherwise-nothing-happens)).
+   Then quit voxprompt in the menu bar and open it again.
+3. **Dictate:** click into a text field, hold the **right option key (⌥)**, speak, let go. The result appears in
+   a small window; **↩** pastes it.
+
+The microphone icon in the menu bar holds the menu: language (DE/EN), custom words, start at login, **Quit**.
 
 ## Push-to-talk
 
@@ -46,8 +77,18 @@ On the first run macOS does not always ask by itself. Grant the permissions manu
 - **Accessibility:** for pasting (simulating ⌘V) and for editing (reading the selected
   text).
 
-You must grant these to the app that starts it (in dev: your terminal;
-as a service: see the note under "Run as a service"). Restart the app after granting.
+You must grant these to the app that starts it: **voxprompt** for the built app, your terminal when running
+from source (as a service: see the note under "Run as a service"). Restart the app after granting.
+
+## Run from source (development)
+
+```bash
+uv run --directory packaging voxprompt   # with the settings and models of the distributed app
+uv run voxprompt                         # with config.toml in the project folder
+```
+
+The `config.toml` in the project folder is the author's development config. It points to model folders on the
+author's Mac, so adjust the paths first (`cleanup_model`, `prompt_model`, `[laya] model_dir`) or use the first command.
 
 ## Build the .app (py2app)
 
@@ -95,7 +136,7 @@ retracts it. Without a notch it appears at the top center. Turn it off with
 ## First launch: downloading models
 
 On the very first launch, voxprompt downloads the required models (speech recognition, Laya and,
-with `inprocess`, the language model with its adapters; about 7 GB together) from Hugging Face. A dialog
+with `inprocess`, the language model with its adapters; just under 8 GB together) from Hugging Face. A dialog
 explains this, progress appears as `⬇ %` in the menu bar icon, and afterwards a
 notification says "Models ready". The app launch itself stays fast: the models are loaded
 **lazily** into memory on the first dictation and unloaded again after 10 minutes without a
@@ -126,9 +167,9 @@ the app; it reloads them on the next launch.
   (`llm_endpoint`). Can start the server automatically (see below).
 - **`inprocess`** (for the distributable app): loads the model via `mlx_lm` directly into the
   process. **No server, no port** needed. The model is loaded on first use
-  and unloaded again when idle. Editing (adapter swap) only works here.
+  and unloaded again when idle. Editing and the separate prompt adapter (adapter swap) only work here.
 
-Both produce identical results; the rest of the app is unaware of the backend.
+With `endpoint` for prompt mode, set `prompt_adapter = ""` and choose `system_prompts` to match the server's model.
 
 ## Start/stop the LLM server automatically
 
@@ -253,7 +294,7 @@ automatically as you type, and the next dictation uses the new list. The list is
 - Nearly identical spellings are fixed right after transcription ("Deepseq" → DeepSeek,
   "Open Router" → OpenRouter), modelled on Handy but stricter: ordinary words like "Cloud" stay.
 - The language model receives the listed words that may occur in the dictation and decides from context whether "Cloud" means Claude.
-  E4B is trained for this from V3c2 on (prompt set `e4b-v3c`).
+  E4B is trained for this from V3c2 on (prompt sets `e4b-v3c` and `e4b-v4`).
 
 Turn it off or tune it in the `[glossary]` section of the config (`enabled`, `speech_recognition`, `fuzzy`, `threshold`, `file`).
 
@@ -266,7 +307,7 @@ of the two results you get:
 | Result | what it does |
 |--------|--------------|
 | **Cleaned** | clean up the transcript (punctuation, filler words, correct English spelling) |
-| **Prompt** | turn a spoken thought-dump into a ready-to-use prompt (does NOT answer it) |
+| **Prompt** | turn a spoken thought-dump into a ready-to-use prompt: the task first, then background and requirements (does NOT answer it) |
 
 The notification shows which one was chosen. If the classifier is not available,
 every dictation is cleaned up. The menu only offers the language (DE/EN, also via
@@ -290,7 +331,7 @@ Shortcuts with the right ⌘ (⌘C, ⌘V …) stay shortcuts: recording only sta
 held on its own for 0.35 s. If nothing is selected, a notification says so.
 
 Behind it is a separate LoRA adapter for the same language model (`4bit/edit_adapter` in
-`MainzelMennchen/voxprompt-e4b`). The app only swaps the adapter weights inside the loaded model
+`MainzelMennchen/voxprompt-e4b`); prompt mode has its own as well (`4bit/prompt_adapter`). The app only swaps the adapter weights inside the loaded model
 (~1 ms); no second model is loaded. The selection comes from Accessibility, or via ⌘C in apps that do not
 report it (browsers, Word, Electron apps). Terminal programs that handle the mouse themselves (Claude
 Code in fullscreen, herdr, tmux) copy what you select; voxprompt then takes that copy if it is less than

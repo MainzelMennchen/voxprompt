@@ -10,13 +10,46 @@ Lokales Push-to-Talk-Diktiertool für macOS. Deutsch-primär mit englischem
 Code-Switching: lokale Spracherkennung (NVIDIA Parakeet, über parakeet-mlx) und lokale LLM-Nachbearbeitung
 die selbst entscheidet, ob ein Diktat ein zu bereinigender Text oder ein Prompt für eine KI ist.
 
-## Start
+## Installieren
 
-```bash
-uv run voxprompt
-```
+Du brauchst einen Mac mit Apple-Chip (M1 oder neuer), macOS 13 oder neuer, etwa 10 GB freien Platz und am
+besten 16 GB RAM. Fertige Downloads gibt es auf GitHub nicht: Baue die App selbst (wenige Befehle) oder nutze
+ein DMG, das dir jemand gegeben hat.
 
-Es erscheint ein Mikrofon-Symbol in der Menüleiste; über **Beenden** (englisch: Quit) lässt es sich beenden.
+### Selbst bauen
+
+1. [Homebrew](https://brew.sh/de) installieren, falls noch nicht vorhanden, dann uv: `brew install uv`
+2. Code holen und App bauen (Python und alle Bibliotheken holt uv selbst):
+
+   ```bash
+   git clone https://github.com/MainzelMennchen/voxprompt.git
+   cd voxprompt
+   ./scripts/build_app.sh
+   ```
+
+3. `dist/voxprompt.app` in den Programme-Ordner legen: `cp -R dist/voxprompt.app /Applications/`
+4. voxprompt öffnen, weiter bei [Erste Schritte](#erste-schritte).
+
+### Mit einem DMG
+
+1. DMG öffnen und **voxprompt.app** in den Programme-Ordner ziehen.
+2. voxprompt öffnen. Die App ist nicht von Apple beglaubigt, deshalb blockiert macOS sie beim ersten Mal. Meldung
+   schließen, dann *Systemeinstellungen → Datenschutz & Sicherheit*, nach unten scrollen und bei „voxprompt“ auf
+   **Dennoch öffnen** klicken.
+3. Weiter bei [Erste Schritte](#erste-schritte).
+
+### Erste Schritte
+
+1. **Modelle laden:** Beim ersten Start lädt die App ihre Modelle von selbst (einmalig knapp 8 GB). Der
+   Fortschritt steht in der Menüleiste; warte auf „Modelle bereit“.
+2. **Berechtigungen erteilen** für voxprompt unter *Systemeinstellungen → Datenschutz & Sicherheit*: Mikrofon,
+   Eingabeüberwachung und Bedienungshilfen ([wofür](#macos-berechtigungen-nötig-sonst-tut-sich-nichts)).
+   Danach voxprompt über die Menüleiste beenden und neu öffnen.
+3. **Diktieren:** In ein Textfeld klicken, **rechte Wahltaste (⌥)** halten, sprechen, loslassen. Das Ergebnis
+   erscheint in einem kleinen Fenster; **↩** fügt es ein.
+
+Über das Mikrofon-Symbol in der Menüleiste erreichst du das Menü: Sprache (DE/EN), Fachwörter, „Beim Anmelden
+starten“, **Beenden**.
 
 ## Push-to-Talk
 
@@ -46,8 +79,18 @@ Beim ersten Lauf fragt macOS nicht immer von selbst. Erteile die Rechte manuell 
 - **Bedienungshilfen (Accessibility):** zum Einfügen (⌘V simulieren) und für Bearbeiten (markierten
   Text lesen).
 
-Freigeben musst du die App, von der aus gestartet wird (im Dev-Betrieb: dein Terminal;
-als Dienst: siehe Hinweis unter „Als Dienst starten"). Nach dem Erteilen die App neu starten.
+Freigeben musst du die App, von der aus gestartet wird: **voxprompt** bei der gebauten App, dein Terminal beim
+Start aus dem Quellcode (als Dienst: siehe Hinweis unter „Als Dienst starten"). Danach die App neu starten.
+
+## Aus dem Quellcode starten (Entwicklung)
+
+```bash
+uv run --directory packaging voxprompt   # mit Einstellungen und Modellen der verteilten App
+uv run voxprompt                         # mit der config.toml im Projektordner
+```
+
+Die `config.toml` im Projektordner ist die Entwicklungs-Config des Autors. Sie zeigt auf Modellordner auf seinem
+Mac; passe die Pfade zuerst an (`cleanup_model`, `prompt_model`, `[laya] model_dir`) oder nimm den ersten Befehl.
 
 ## Als .app bauen (py2app)
 
@@ -96,7 +139,7 @@ oben in der Mitte. Abschalten: `[output] notch = false`. Vorschau ohne Diktat:
 ## Erster Start: Modelle laden
 
 Beim allerersten Start lädt voxprompt die benötigten Modelle (Spracherkennung, Laya und bei
-`inprocess` das Sprachmodell samt Adaptern; zusammen rund 7 GB) von Hugging Face. Ein Hinweisfenster
+`inprocess` das Sprachmodell samt Adaptern; zusammen knapp 8 GB) von Hugging Face. Ein Hinweisfenster
 erklärt das, der Fortschritt erscheint als `⬇ %` im Menüleisten-Icon, danach meldet eine
 Notification „Modelle bereit". Der App-Start selbst bleibt schnell: die Modelle werden
 **lazy** beim ersten Diktat in den Speicher geladen und nach 10 Minuten ohne Diktat wieder
@@ -128,9 +171,9 @@ beim nächsten Start lädt sie die Modelle neu.
   (`llm_endpoint`). Kann den Server automatisch mitstarten (s. u.).
 - **`inprocess`** (für die verteilbare App): lädt das Modell über `mlx_lm` direkt in den
   Prozess. **Kein Server, kein Port** nötig. Das Modell wird beim ersten Gebrauch geladen
-  und im Leerlauf wieder entladen. Bearbeiten (Adapterwechsel) geht nur hier.
+  und im Leerlauf wieder entladen. Bearbeiten und der eigene Prompt-Adapter (Adapterwechsel) gehen nur hier.
 
-Beide liefern identische Ergebnisse; der Rest der App merkt nichts vom Backend.
+Mit `endpoint` für den Prompt-Modus: `prompt_adapter = ""` setzen und `system_prompts` passend zum Modell des Servers wählen.
 
 ## LLM-Server automatisch starten/stoppen
 
@@ -257,7 +300,7 @@ Textdatei `~/Library/Application Support/voxprompt/Fachwoerter.txt`.
   („Deepseq“ → DeepSeek, „Open Router“ → OpenRouter), nach dem Vorbild von Handy, aber strenger:
   normale Wörter wie „Cloud“ bleiben stehen.
 - Das Sprachmodell bekommt die Fachwörter mit, die im Diktat vorkommen könnten, und entscheidet aus dem Zusammenhang, ob „Cloud“ Claude meint.
-  Dafür ist E4B ab V3c2 trainiert (Prompt-Satz `e4b-v3c`).
+  Dafür ist E4B ab V3c2 trainiert (Prompt-Sätze `e4b-v3c` und `e4b-v4`).
 
 Abschalten oder anpassen in `[glossary]` der Config (`enabled`, `speech_recognition`, `fuzzy`, `threshold`, `file`).
 
@@ -270,7 +313,7 @@ und der Sprache, welches der beiden Ergebnisse du bekommst:
 | Ergebnis | was es macht |
 |----------|--------------|
 | **Bereinigt** | Transkript säubern (Interpunktion, Füllwörter, korrekte engl. Schreibweise) |
-| **Prompt** | aus gesprochenem Gedanken-Dump einen einsatzbereiten Prompt bauen (beantwortet ihn NICHT) |
+| **Prompt** | aus gesprochenem Gedanken-Dump einen einsatzbereiten Prompt bauen: Auftrag zuerst, dann Hintergrund und Anforderungen (beantwortet ihn NICHT) |
 
 Die Benachrichtigung zeigt, was gewählt wurde. Ist der Klassifikator nicht verfügbar,
 wird jedes Diktat bereinigt. Im Menü bleibt nur die Sprache (DE/EN, auch per
@@ -287,17 +330,19 @@ auf eine kleine JSON-Datei (`{"version": "0.3.0", "url": "https://…"}`), die V
 
 ### Bearbeiten: markierten Text umschreiben
 
-Text in einem Textfeld markieren, **rechte ⌘ allein gedrückt halten**, sagen, was passieren soll („mach das
+Text markieren, **rechte ⌘ allein gedrückt halten**, sagen, was passieren soll („mach das
 förmlicher“, „kürz das auf zwei Sätze“, „mach Stichpunkte daraus“, „übersetz das ins Englische“) und
 loslassen. Der umgeschriebene Text kommt ins Prüffenster (oder in die Zwischenablage); mit ↩ bzw. ⌘V
 ersetzt er die Markierung. Kürzel mit der rechten ⌘ (⌘C, ⌘V …) bleiben Kürzel: Die Aufnahme startet
 erst, wenn die Taste 0,35 s allein gehalten wird. Ist nichts markiert, sagt eine Meldung das.
 
 Dahinter steckt ein eigener LoRA-Adapter für dasselbe Sprachmodell (`4bit/edit_adapter` in
-`MainzelMennchen/voxprompt-e4b`). Die App tauscht nur die Adaptergewichte im geladenen Modell (~1 ms),
-es kommt kein zweites Modell in den Speicher. Funktioniert in Apps, die ihre Markierung über die
-Bedienungshilfen melden (Mail, Notizen, TextEdit, Safari-Textfelder, die meisten nativen Apps); im
-Terminal und in manchen Electron-Apps nicht. Einstellbar unter `[hotkeys] edit_key` und
+`MainzelMennchen/voxprompt-e4b`); auch der Prompt-Modus hat einen eigenen (`4bit/prompt_adapter`). Die App tauscht
+nur die Adaptergewichte im geladenen Modell (~1 ms), es kommt kein zweites Modell in den Speicher. Die Markierung
+kommt über die Bedienungshilfen oder per ⌘C aus Apps, die sie nicht melden (Browser, Word, Electron-Apps).
+Terminal-Programme, die die Maus selbst verarbeiten (Claude Code im Vollbild, herdr, tmux), kopieren beim Markieren;
+voxprompt nimmt dann diese Kopie, wenn sie jünger als eine Minute ist. Dort wird das Ergebnis am Cursor eingefügt
+und ersetzt den alten Text nicht. Einstellbar unter `[hotkeys] edit_key` und
 `edit_hold_seconds`, ausschalten mit `edit_key = ""`.
 
 Zwei weitere Kürzel helfen, die Modelle mit echter Nutzung zu verbessern:
