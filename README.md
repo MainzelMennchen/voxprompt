@@ -10,44 +10,8 @@ Local push-to-talk dictation tool for macOS. German-primary with English
 code-switching: local speech recognition (NVIDIA Parakeet, via parakeet-mlx) and local LLM post-processing
 that decides by itself whether a dictation is text to clean up or a prompt for an AI.
 
-## Install
-
-You need a Mac with Apple Silicon (M1 or newer), macOS 13 or later, about 10 GB of free disk space and
-preferably 16 GB RAM. There are no prebuilt downloads on GitHub: build the app yourself (a few commands),
-or use a DMG someone gave you.
-
-### Build it yourself
-
-1. Install [Homebrew](https://brew.sh) if you do not have it, then uv: `brew install uv`
-2. Get the code and build the app (uv fetches Python and all libraries by itself):
-
-   ```bash
-   git clone https://github.com/MainzelMennchen/voxprompt.git
-   cd voxprompt
-   ./scripts/build_app.sh
-   ```
-
-3. Move `dist/voxprompt.app` into the Applications folder: `cp -R dist/voxprompt.app /Applications/`
-4. Open voxprompt and continue with [First steps](#first-steps).
-
-### From a DMG
-
-1. Open the DMG and drag **voxprompt.app** into the Applications folder.
-2. Open voxprompt. The app is not notarized by Apple, so macOS blocks it the first time. Close the message, go to
-   *System Settings → Privacy & Security*, scroll down and click **Open Anyway** next to "voxprompt".
-3. Continue with [First steps](#first-steps).
-
-### First steps
-
-1. **Load the models:** on first launch the app downloads its models by itself (just under 8 GB, once). The
-   progress is shown in the menu bar; wait for "Models Ready".
-2. **Grant permissions** for voxprompt under *System Settings → Privacy & Security*: Microphone, Input Monitoring
-   and Accessibility ([what they are for](#macos-permissions-required-otherwise-nothing-happens)).
-   Then quit voxprompt in the menu bar and open it again.
-3. **Dictate:** click into a text field, hold the **right option key (⌥)**, speak, let go. The result appears in
-   a small window; **↩** pastes it.
-
-The microphone icon in the menu bar holds the menu: language (DE/EN), custom words, start at login, **Quit**.
+This repository holds the source code. It is meant for people who build software themselves; there are no
+prebuilt downloads and no build guide here.
 
 ## Push-to-talk
 
@@ -78,60 +42,16 @@ On the first run macOS does not always ask by itself. Grant the permissions manu
   text).
 
 You must grant these to the app that starts it: **voxprompt** for the built app, your terminal when running
-from source (as a service: see the note under "Run as a service"). Restart the app after granting.
+from source. Restart the app after granting.
 
-## Run from source (development)
+## Notch indicator
 
-```bash
-uv run --directory packaging voxprompt   # with the settings and models of the distributed app
-uv run voxprompt                         # with config.toml in the project folder
-```
-
-The `config.toml` in the project folder is the author's development config. It points to model folders on the
-author's Mac, so adjust the paths first (`cleanup_model`, `prompt_model`, `[laya] model_dir`) or use the first command.
-
-## Build the .app (py2app)
-
-```bash
-./scripts/build_app.sh        # -> dist/voxprompt.app (~360 MB, without models)
-```
-
-The `.app` is self-contained (its own Python + all native MLX libs) and needs neither a
-uv environment nor a running server; it uses the `inprocess` backend. It downloads models
-on first launch. A double-click starts the menu bar app. If the keychain holds a self-signed certificate named
-"voxprompt Lokal", `build_app.sh` signs with it, so macOS permissions survive new builds (otherwise
-ad hoc, and permissions must be granted again after every build). Signing and notarization for
-distribution to other Macs are still missing.
-
-### Distributable DMG
-
-```bash
-brew install create-dmg     # once
-./scripts/make_dmg.sh        # -> dist/voxprompt.dmg (drag-to-Applications)
-```
-
-Open the DMG, **drag voxprompt.app into the Applications folder**, done. (Note: create-dmg
-drives the Finder via AppleScript for the window layout; on an `AppleEvent timed out`
-just run the script again.)
-
-## Replace the app icon
-
-The bundled `assets/icon.png` is only a **placeholder**. Just put your own icon (1024×1024 PNG)
-at `assets/icon.png` and regenerate:
-
-```bash
-./scripts/make_icons.sh   # rebuilds assets/voxprompt.icns + menu bar template
-```
-
-The menu bar icon is a monochrome **template** (adapts to a light/dark menu bar);
-the app icon (`.icns`) goes into the `.app` bundle at build time.
-
-**Notch indicator:** since the menu bar is hidden in full-screen apps (e.g. Terminal),
+Since the menu bar is hidden in full-screen apps (e.g. Terminal),
 voxprompt also shows its status at the notch, using the same symbols. It expands
 briefly when you press the key ("Aufnahme"), then shows the duration, three pulsing dots
 while processing and finally a check mark with "Text bereit · ⌘V". Pressing ⌘V (or auto-paste)
 retracts it. Without a notch it appears at the top center. Turn it off with
-`[output] notch = false`. Preview without dictating: `uv run python scripts/notch_demo.py`.
+`[output] notch = false`.
 
 ## First launch: downloading models
 
@@ -179,56 +99,11 @@ unloaded in the process). The start command is in `[llm] server_command` ({host}
 from `llm_endpoint`). If a server is already running at `llm_endpoint` on launch (e.g. started
 manually), it is **adopted and not** stopped on exit.
 
-So this is enough:
-
-```bash
-uv run voxprompt          # also starts the mlx_lm.server
-# … dictate …
-# Quit in the menu (or Ctrl-C / kill the process) -> server is stopped, model unloaded
-```
-
 Server log: `/tmp/voxprompt-mlx.log`.
 
-> Note: If you run voxprompt as an always-on **LaunchAgent** (see below), the
-> server is effectively always on (KeepAlive restarts the app after Quit). The automatic
-> stop on exit mainly matters in standalone operation (`uv run voxprompt`). For pure
-> on-demand operation, unload the LaunchAgent.
+## Start at login
 
-## Run as a service (LaunchAgent, autostart at login)
-
-The built app starts by itself via the menu item **Start at Login**. For development
-(`uv run`) there is another way: voxprompt runs as a **LaunchAgent** (not as a system LaunchDaemon; a menu bar app
-with global hotkeys needs the logged-in GUI session). This way it starts automatically at
-login, is restarted after a crash/exit, and survives logout/login and reboot.
-
-```bash
-# 1) copy the plist into the LaunchAgents folder
-cp ~/dev/voxprompt/scripts/com.erik.voxprompt.plist ~/Library/LaunchAgents/
-
-# 2) load it (starts the app immediately; RunAtLoad=true)
-launchctl load ~/Library/LaunchAgents/com.erik.voxprompt.plist
-
-# status / logs
-launchctl list | grep voxprompt
-tail -f /tmp/voxprompt.err.log   # incl. the pynput permission message
-
-# stop / unload (needed, because KeepAlive otherwise restarts it)
-launchctl unload ~/Library/LaunchAgents/com.erik.voxprompt.plist
-
-# After a plist change: first unload, then load
-```
-
-**Important, permissions for the service:** Microphone, Input Monitoring and (for
-auto-paste) Accessibility must be granted to the process that now starts; that is
-no longer your terminal, but the Python process started via launchd
-(`…/voxprompt/.venv/bin/python3`). macOS asks on the first keypress/first microphone access;
-if not, add the entries manually under *System Settings → Privacy & Security*
-(list via "+" and the Python path). After granting, run
-`launchctl unload`/`load` once.
-
-> KeepAlive=true means: "Quit" in the menu immediately restarts the service. To really exit,
-> use `launchctl unload`. Adjust the paths in the plist (uv at `~/.local/bin/uv`,
-> project `~/dev/voxprompt`) if you move the project.
+The built app starts by itself via the menu item **Start at Login**.
 
 ## Status
 
@@ -269,7 +144,7 @@ Pasting with ↩ needs the **Accessibility** permission, like auto-paste; withou
 The built app reads its config from the bundle; changes there would be gone after the
 next build. Put your own settings in `~/Library/Application Support/voxprompt/config.toml`
 instead. It only needs what should differ and is laid over the app config at startup
-(also for `uv run`). It survives every build and update and never goes into the repo.
+(also when running from source). It survives every build and update and never goes into the repo.
 If it is broken, the app says so and uses the app config.
 
 Example: turn on the dictation log (off in the distributed app) for yourself:
@@ -317,8 +192,7 @@ indicator are in English too.
 
 **Check for Updates …** says honestly what is going on: new version, up to date, no
 version published yet, or no connection. The app never replaces itself. Self-built apps
-check the newest version tag (`v0.3.0`) in this repo; a new version then means "rebuild
-with `git pull` and `scripts/build_app.sh`". There are deliberately no prebuilt downloads on
+check the newest version tag (`v0.3.0`) in this repo; a new version then means rebuilding from the current source. There are deliberately no prebuilt downloads on
 GitHub. For a signed build, `[updates] feed_url` points to a small JSON file
 (`{"version": "0.3.0", "url": "https://…"}`), which takes precedence.
 
@@ -352,8 +226,7 @@ The distributed app ships with this log switched off.
 
 - Mac with Apple Silicon (MLX), macOS 13 or later, 16 GB RAM recommended
 - To build it yourself: Python 3.12, [uv](https://docs.astral.sh/uv/)
-- Only for the `endpoint` backend: a local OpenAI-compatible LLM server, e.g.
-  `uv run mlx_lm.server --model <model> --port 8080`
+- Only for the `endpoint` backend: a local OpenAI-compatible LLM server
 
 ## License
 

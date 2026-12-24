@@ -12,3 +12,6 @@ dist/
 # Interne Entwicklungs-/Kontext-Notizen (nicht im öffentlichen Repo)
 CLAUDE.md
 CODER_BRIEFING.md
+
+# Kurzanleitung, die make_dmg.sh ins DMG legt (nur für die Empfänger)
+packaging/Anleitung.txt

@@ -26,6 +26,12 @@ fi
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/"
+# Optionale Kurzanleitung für die Empfänger (nicht im Repo).
+GUIDE="packaging/Anleitung.txt"; EXTRA=()
+if [[ -f "$GUIDE" ]]; then
+  cp "$GUIDE" "$STAGE/Anleitung.txt"
+  EXTRA=(--icon "Anleitung.txt" 320 320)
+fi
 
 rm -f "$DMG"
 
@@ -35,11 +41,12 @@ if ! create-dmg \
   --volname "voxprompt" \
   --volicon "$ICNS" \
   --window-pos 200 120 \
-  --window-size 640 400 \
+  --window-size 640 440 \
   --icon-size 120 \
   --icon "voxprompt.app" 160 200 \
   --hide-extension "voxprompt.app" \
   --app-drop-link 480 200 \
+  ${EXTRA[@]+"${EXTRA[@]}"} \
   --no-internet-enable \
   "$DMG" \
   "$STAGE"; then
